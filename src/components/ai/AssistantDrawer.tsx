@@ -422,7 +422,7 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
                     <div
                       className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
                         msg.role === "user"
-                          ? "bg-[var(--apple-blue)] text-white"
+                          ? "bg-[var(--apple-blue-fill)] text-white"
                           : "border border-[var(--apple-divider)] bg-[var(--apple-surface)] text-[var(--apple-text)]"
                       }`}
                     >
@@ -503,7 +503,7 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
                   disabled={setup !== "ready" || loading || !input.trim()}
                   onClick={() => sendMessage()}
                   aria-label="Send message"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--apple-blue)] text-white transition hover:bg-[var(--apple-blue-hover)] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--apple-blue-fill)] text-white transition hover:bg-[var(--apple-blue-fill-hover)] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
                 >
                   <Send className="h-4 w-4" strokeWidth={1.75} />
                 </button>

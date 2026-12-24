@@ -14,7 +14,7 @@ export default function NotFound() {
       </p>
       <Link
         href="/"
-        className="mt-6 inline-flex min-h-[44px] items-center rounded-xl bg-[var(--apple-blue)] px-5 text-sm font-medium text-white transition hover:bg-[var(--apple-blue-hover)] sm:min-h-[40px]"
+        className="mt-6 inline-flex min-h-[44px] items-center rounded-xl bg-[var(--apple-blue-fill)] px-5 text-sm font-medium text-white transition hover:bg-[var(--apple-blue-fill-hover)] sm:min-h-[40px]"
       >
         Go to Dashboard
       </Link>

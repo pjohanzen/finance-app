@@ -4,9 +4,9 @@ import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { ArrowRight, Check } from "lucide-react";
 import { useFinance } from "@/context/FinanceContext";
+import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { getAccountLabel, getOutflowRisk } from "@/lib/accounts";
-import { formatMoney } from "@/lib/currency";
 import { getConfirmedItems } from "@/lib/stateOps";
 import { PaydayRun, PaydayRunItem } from "@/types/finance";
 import { Button } from "@/components/ui/Button";
@@ -48,8 +48,7 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
     discardPaydayRun,
   } = useFinance();
   const { showToast } = useUndoToast();
-  const { currencySymbol, locale } = state.settings;
-  const money = (cents: number) => formatMoney(cents, currencySymbol, locale);
+  const { money, date } = useFormat();
   const [error, setError] = useState<string | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
 
@@ -100,7 +99,7 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="text-xs font-medium text-[var(--apple-text-secondary)]">
-              {run.cutoffLabel} payout · {run.payoutDate}
+              {run.cutoffLabel} payout · {date(run.payoutDate)}
             </h2>
             <div className="mt-2">
               <Money cents={run.payoutCents} size="hero" />
@@ -185,7 +184,11 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
                           : item.label}
                       </span>
                       <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--apple-text-secondary)]">
-                        <span>{item.detail}</span>
+                        <span>
+                          {item.billPeriod
+                            ? `Due ${date(item.billPeriod)}`
+                            : item.detail}
+                        </span>
                         <span aria-hidden>·</span>
                         {item.kind === "transfer" ? (
                           <span className="inline-flex items-center gap-1">
@@ -242,8 +245,8 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
         {confirmingDiscard ? (
           <>
             <p className="mr-auto text-xs text-[var(--apple-text-secondary)]">
-              This removes the {doneCount} entries it logged and restores your
-              balances.
+              This removes the {doneCount === 1 ? "entry" : `${doneCount} entries`}{" "}
+              it logged and restores your balances.
             </p>
             <Button
               variant="plain"

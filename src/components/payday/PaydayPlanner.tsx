@@ -3,14 +3,11 @@
 import React, { useMemo, useState } from "react";
 import { ArrowRight, ListChecks, Split } from "lucide-react";
 import { useFinance } from "@/context/FinanceContext";
+import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { getAccountLabel, getPayrollAccount } from "@/lib/accounts";
 import { calculateCutoffAllocation } from "@/lib/allocationEngine";
-import {
-  centsToInputValue,
-  formatMoney,
-  parseAmountToCents,
-} from "@/lib/currency";
+import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
 import { parsePayoutFromEmail } from "@/lib/emailParser";
 import { detectCurrentCutoff } from "@/lib/paySchedule";
 import { findDuplicateRun } from "@/lib/stateOps";
@@ -35,9 +32,9 @@ export function PaydayPlanner({
     discardPaydayRun,
   } = useFinance();
   const { showToast } = useUndoToast();
-  const { currencySymbol, locale, emailRegexPattern } = state.settings;
+  const { currencySymbol, emailRegexPattern } = state.settings;
+  const { money, date: formatDate } = useFormat();
   const { cutoffs } = state.paySchedule;
-  const money = (cents: number) => formatMoney(cents, currencySymbol, locale);
 
   const [payout, setPayout] = useState("");
   const [cutoffId, setCutoffId] = useState(
@@ -221,7 +218,8 @@ export function PaydayPlanner({
           {duplicate && (
             <InlineAlert tone="warning">
               You already logged a {duplicate.cutoffLabel} payout of{" "}
-              {money(duplicate.payoutCents)} on {duplicate.payoutDate}. Commit
+              {money(duplicate.payoutCents)} on {formatDate(duplicate.payoutDate)}.
+              Commit
               again only if this is a separate payout.
             </InlineAlert>
           )}

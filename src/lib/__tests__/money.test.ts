@@ -29,7 +29,7 @@ describe("parseAmountToCents", () => {
     expect(parseAmountToCents(input)).toBe(cents);
   });
 
-  it.each(["", "-", ".", "abc", "25,40", "1,2,3", "12.34.56", "12a34", "1000000000"])(
+  it.each(["", "-", ".", "abc", "25,40", "1,2,3", "12.34.56", "12a34", "12k", "₱1.5 M", "1000000000"])(
     "rejects %j instead of guessing",
     (input) => {
       expect(parseAmountToCents(input)).toBeNull();

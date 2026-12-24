@@ -13,7 +13,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--apple-blue)] text-white hover:bg-[var(--apple-blue-hover)]",
+    "bg-[var(--apple-blue-fill)] text-white hover:bg-[var(--apple-blue-fill-hover)]",
   secondary:
     "bg-[var(--apple-fill-subtle)] text-[var(--apple-text)] hover:bg-[var(--apple-fill)]",
   tinted:

@@ -15,10 +15,12 @@
   --apple-hover: rgba(0, 0, 0, 0.035);
   --apple-divider: rgba(0, 0, 0, 0.08);
   --apple-text: #1c1c1e;
-  --apple-text-secondary: #6c6c70;
+  --apple-text-secondary: #636366;
 
   --apple-blue: #007aff;
-  --apple-blue-hover: #0066d6;
+  /* Behind white text, where the system blue is too light. */
+  --apple-blue-fill: #0071e3;
+  --apple-blue-fill-hover: #0064ca;
   --apple-blue-subtle: rgba(0, 122, 255, 0.12);
 
   --apple-green: #34c759;
@@ -47,10 +49,11 @@
   --apple-hover: rgba(255, 255, 255, 0.055);
   --apple-divider: rgba(255, 255, 255, 0.1);
   --apple-text: #f5f5f7;
-  --apple-text-secondary: #8e8e93;
+  --apple-text-secondary: #9d9da2;
 
   --apple-blue: #0a84ff;
-  --apple-blue-hover: #2e96ff;
+  --apple-blue-fill: #0071e3;
+  --apple-blue-fill-hover: #0064ca;
   --apple-blue-subtle: rgba(10, 132, 255, 0.18);
 
   --apple-green: #30d158;

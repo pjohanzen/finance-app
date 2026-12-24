@@ -25,7 +25,8 @@ export function formatMoney(
 /**
  * Reads an amount into integer centavos from its digits, never through a float,
  * so 1.005 becomes 1.01 rather than 1.00. Returns null for anything ambiguous:
- * misplaced commas ("25,40"), two decimal points, or text inside the number.
+ * misplaced commas ("25,40"), two decimal points, text inside the number, or a
+ * shorthand such as "12k".
  */
 export function parseAmountToCents(input: string | number): number | null {
   let text: string;
@@ -44,6 +45,8 @@ export function parseAmountToCents(input: string | number): number | null {
     .replace(/([A-Za-z])\./g, "$1 ");
   const firstDigit = normalized.search(/\.?\d/);
   if (firstDigit < 0) return null;
+
+  if (/\d\s*[km]\b/i.test(normalized)) return null;
 
   const negative = normalized.slice(0, firstDigit).includes("-");
   const core = normalized
