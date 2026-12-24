@@ -42,7 +42,8 @@ export function AccountModal({
       onClose={onClose}
       title={account ? account.name : "Add account"}
     >
-      <div className="space-y-6">
+      {/* The key gives each account its own form, even while the sheet closes. */}
+      <div key={account?.id ?? "new"} className="space-y-6">
         {account && !account.isGroup && !account.archived && (
           <Reconcile account={account} />
         )}
@@ -322,6 +323,7 @@ function Details({
             <AccountField
               label="Held for"
               placeholder="No account"
+              excludeId={account?.id}
               value={holdTarget}
               onChange={(e) => setHoldTarget(e.target.value)}
             />

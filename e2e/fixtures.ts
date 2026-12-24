@@ -1,5 +1,5 @@
 import { expect, Locator, Page, test as base } from "@playwright/test";
-import { STORAGE_KEY } from "@/lib/storage";
+import { STORAGE_KEY, validateAndMigrateState } from "@/lib/storage";
 import * as ops from "@/lib/stateOps";
 import { applyStarterTemplate } from "@/lib/starterTemplate";
 import { createEmptyState, FinanceState } from "@/types/finance";
@@ -79,7 +79,8 @@ export function filledState(): FinanceState {
   ]) {
     state = unwrap(ops.addBill(state, input)).state;
   }
-  return state;
+  // The exact form the app saves, so a test can compare before and after.
+  return validateAndMigrateState(state);
 }
 
 export async function seed(page: Page, state: unknown) {

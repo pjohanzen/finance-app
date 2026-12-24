@@ -16,7 +16,7 @@ import { parseISODate } from "@/lib/dates";
 import { Bill } from "@/types/finance";
 import { BillSheet } from "@/components/bills/BillSheet";
 import { PayBillSheet } from "@/components/bills/PayBillSheet";
-import { useSheet } from "@/components/bills/useSheet";
+import { useSheet } from "@/components/ui/useSheet";
 import { Button, IconButton } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { GroupedList } from "@/components/ui/GroupedList";

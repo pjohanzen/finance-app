@@ -1,12 +1,13 @@
 /** One test per defect found in review, so none of them can come back quietly. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/assistant/route";
-import { getActiveCash } from "./helpers";
+import { getCashSummary } from "@/lib/accounts";
 import { calculateCutoffAllocation } from "@/lib/allocationEngine";
 import { getBillStatus } from "@/lib/bills";
 import { parsePayoutFromEmail } from "@/lib/emailParser";
 import { generateGoogleAppsScript } from "@/lib/gasGenerator";
 import { findBalanceDrift } from "@/lib/ledger";
+import { exportLedgerCsv, planLedgerImport } from "@/lib/ledgerCsv";
 import * as ops from "@/lib/stateOps";
 import {
   loadStateFromStorage,
@@ -15,6 +16,8 @@ import {
   validateAndMigrateState,
 } from "@/lib/storage";
 import {
+  ACCOUNT_ROLE_META,
+  AccountRole,
   createEmptyState,
   DEFAULT_EMAIL_REGEX,
   FinanceState,
@@ -22,6 +25,8 @@ import {
 import {
   balanceOf,
   errorOf,
+  getActiveCash,
+  seededRandom,
   threeBankState,
   twoAccountState,
   unwrap,
@@ -361,7 +366,15 @@ describe("payday runs and bills", () => {
     ).state;
     const before = balanceOf(logged, billsId);
     const paid = unwrap(ops.payBill(logged, { billId: bill.id, accountId: billsId })).state;
-    // A reload must not lose the mark.
+    // Neither a reload nor a trip through CSV may lose the mark.
+    const blank = { ...paid, transactions: [] };
+    const plan = planLedgerImport(
+      exportLedgerCsv(paid.transactions, paid.accounts),
+      blank
+    );
+    expect(plan.ok && plan.value.toAdd.map((t) => t.paidSeparately)).toEqual(
+      paid.transactions.map((t) => t.paidSeparately)
+    );
     const reloaded = validateAndMigrateState(JSON.parse(JSON.stringify(paid)));
     const discarded = unwrap(ops.discardPaydayRun(reloaded, run.id));
     expect(balanceOf(discarded.state, billsId)).toBe(before - 200_000 - before);
@@ -455,5 +468,66 @@ describe("assistant requests from another website", () => {
     expect(await send({ "Content-Type": "text/plain; x=application/json" })).toBe(415);
     expect(await send({ "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" })).toBe(403);
     expect(await send({ "Content-Type": "application/json; charset=utf-8", "Sec-Fetch-Site": "same-origin" })).toBe(400);
+  });
+});
+
+describe("the parts of total cash", () => {
+  it("always add up to it, and none hides an overdrawn account", () => {
+    const random = seededRandom(7);
+    const roles = Object.keys(ACCOUNT_ROLE_META) as AccountRole[];
+    for (let i = 0; i < 500; i += 1) {
+      const { state } = unwrap(
+        ops.addAccounts(
+          createEmptyState(),
+          Array.from({ length: 1 + Math.floor(random() * 6) }, (_, n) => ({
+            name: `A${n}`,
+            role: roles[Math.floor(random() * roles.length)],
+            balanceCents: Math.floor(random() * 200_000) - 60_000,
+            floorCents: random() < 0.4 ? Math.floor(random() * 90_000) : null,
+          }))
+        )
+      );
+      const c = getCashSummary(state.accounts);
+      expect(
+        c.unlockedCents + c.protectedCents + c.heldCents - c.overdrawnCents
+      ).toBe(c.activeCents);
+      for (const part of Object.values(c).slice(1)) {
+        expect(part).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it("shows an overdrawn daily account as such, not as less bill money", () => {
+    const { state } = unwrap(
+      ops.addAccounts(createEmptyState(), [
+        { name: "Daily", role: "daily_expense", balanceCents: -30_000 },
+        { name: "Bills", role: "bills", balanceCents: 50_000 },
+      ])
+    );
+    expect(getCashSummary(state.accounts)).toEqual({
+      activeCents: 20_000,
+      protectedCents: 0,
+      unlockedCents: 0,
+      heldCents: 50_000,
+      overdrawnCents: 30_000,
+    });
+  });
+});
+
+describe("importing a payment for an installment that is already used up", () => {
+  it("does not add a month when the import is undone", () => {
+    const { state, alpha } = twoAccountState();
+    const dated = unwrap(ops.addCutoffs(state, [{ label: "1st", dayOfMonth: 1 }]));
+    const billed = unwrap(
+      ops.addBill(dated.state, {
+        name: "Laptop", amountCents: 1_000, cutoffId: dated.value[0].id, isInstallment: true, remainingMonths: 1, active: true,
+      })
+    );
+    const paid = unwrap(ops.payBill(billed.state, { billId: billed.value.id, accountId: alpha }));
+    const other = { ...paid.value, id: "tx_other" };
+    const imported = unwrap(ops.importTransactions(paid.state, [other]));
+    expect(imported.state.bills[0].remainingMonths).toBe(0);
+    const undone = unwrap(ops.deleteTransactions(imported.state, ["tx_other"])).state;
+    expect(undone.bills[0].remainingMonths).toBe(0);
   });
 });

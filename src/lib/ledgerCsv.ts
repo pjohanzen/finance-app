@@ -33,6 +33,7 @@ const COLUMNS = {
   billPeriod: "Bill due date",
   paydayRunId: "Payday run ID",
   paydayItemKey: "Payday item",
+  paidSeparately: "Paid from Bills",
   installmentDecremented: "Installment month used",
   createdAt: "Created at",
 } as const;
@@ -42,6 +43,9 @@ const COLUMN_KEYS = Object.keys(COLUMNS) as Column[];
 
 /** These differ between the two sides of a transfer. All others must match. */
 const SIDE_COLUMNS: Column[] = ["side", "account", "amount", "accountId"];
+
+/** Written as "yes" or left blank. */
+const FLAG_COLUMNS = ["paidSeparately", "installmentDecremented"] as const;
 
 const TYPES: TransactionType[] = [
   "expense",
@@ -96,6 +100,7 @@ function toRows(tx: Transaction, labels: Map<string, string>): Cells[] {
     billPeriod: tx.billPeriod ?? "",
     paydayRunId: tx.paydayRunId ?? "",
     paydayItemKey: tx.paydayItemKey ?? "",
+    paidSeparately: tx.paidSeparately ? "yes" : "",
     installmentDecremented: tx.installmentDecremented ? "yes" : "",
     createdAt: tx.createdAt,
   }));
@@ -314,7 +319,7 @@ export function planLedgerImport(
     const cells = Object.fromEntries(
       COLUMN_KEYS.map((key) => [key, undefuse(record[position[key]])])
     ) as Cells;
-    for (const key of ["type", "side", "installmentDecremented"] as const) {
+    for (const key of ["type", "side", ...FLAG_COLUMNS] as const) {
       cells[key] = cells[key].trim().toLowerCase();
     }
     for (const key of ["date", "amount", "billPeriod"] as const) {
@@ -443,8 +448,10 @@ function checkCells(cells: Cells, signedCents: number | null): string[] {
   if (Boolean(cells.paydayRunId) !== Boolean(cells.paydayItemKey)) {
     found.push("Payday run ID and Payday item must both be filled or both blank.");
   }
-  if (!["yes", "no", ""].includes(cells.installmentDecremented)) {
-    found.push("Installment month used must be yes or blank.");
+  for (const key of FLAG_COLUMNS) {
+    if (!["yes", "no", ""].includes(cells[key])) {
+      found.push(`${COLUMNS[key]} must be yes or blank.`);
+    }
   }
   if (Number.isNaN(Date.parse(cells.createdAt))) {
     found.push("Created at must be a date and time.");
@@ -567,7 +574,11 @@ function buildTransaction(
       ? { installmentDecremented: true }
       : {}),
     ...(cells.paydayRunId
-      ? { paydayRunId: cells.paydayRunId, paydayItemKey: cells.paydayItemKey }
+      ? {
+          paydayRunId: cells.paydayRunId,
+          paydayItemKey: cells.paydayItemKey,
+          ...(cells.paidSeparately === "yes" ? { paidSeparately: true } : {}),
+        }
       : {}),
     createdAt: cells.createdAt,
   };

@@ -36,7 +36,7 @@ function FloorMeter({ account }: { account: Account }) {
       <span className={`mt-1 block text-xs ${FLOOR_TONE[state].text}`}>
         {state === "breached"
           ? `${money(-headroomCents)} below the ${money(floorCents)} floor`
-          : `${money(headroomCents)} above the ${money(floorCents)} floor`}
+          : `${state === "low" ? "Low: " : ""}${money(headroomCents)} above the ${money(floorCents)} floor`}
       </span>
     </span>
   );

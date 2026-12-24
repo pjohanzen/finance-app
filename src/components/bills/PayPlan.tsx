@@ -9,7 +9,7 @@ import { sortRulesByPriority } from "@/lib/allocationEngine";
 import { AllocationRule, PayCutoff } from "@/types/finance";
 import { CutoffSheet } from "@/components/bills/CutoffSheet";
 import { RuleSheet } from "@/components/bills/RuleSheet";
-import { useSheet } from "@/components/bills/useSheet";
+import { useSheet } from "@/components/ui/useSheet";
 import { Button, IconButton } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { AccountField, SelectField } from "@/components/ui/Field";

@@ -107,7 +107,7 @@ function checkArchivedBalances(
       a.archived && a.balanceCents !== 0 && a.balanceCents !== before[i]?.balanceCents
   );
   return stranded
-    ? `${stranded.name} is archived, and this would move money back into it. Restore the account first.`
+    ? `${stranded.name} is archived, and this would move money back into it. Bring the account back first.`
     : null;
 }
 
@@ -238,20 +238,29 @@ export function restoreTransactions(
   const present = new Set(state.transactions.map((t) => t.id));
   const missing = transactions.filter((t) => !present.has(t.id));
   let { accounts, bills } = state;
-  for (const tx of missing) {
+  const restored: Transaction[] = [];
+  for (const original of missing) {
+    // An imported payment can find its installment already used up. It then takes
+    // no month, so deleting it later must not give one back.
+    const isUsedUp = bills.some(
+      (b) => b.id === original.billId && b.remainingMonths === 0
+    );
+    const tx = { ...original };
+    if (isUsedUp) delete tx.installmentDecremented;
     accounts = applyTransactionToAccounts(accounts, tx, 1);
     bills = applyTransactionToBills(bills, tx, 1);
+    restored.push(tx);
   }
   const stranded = checkArchivedBalances(state.accounts, accounts);
   if (stranded) return refuse(stranded);
-  const merged = [...missing, ...state.transactions]
+  const merged = [...restored, ...state.transactions]
     .map((tx, index) => ({ tx, index }))
     .sort(
       (a, b) =>
         b.tx.createdAt.localeCompare(a.tx.createdAt) || a.index - b.index
     )
     .map(({ tx }) => tx);
-  return done({ ...state, accounts, bills, transactions: merged }, missing);
+  return done({ ...state, accounts, bills, transactions: merged }, restored);
 }
 
 /** Adds rows from a CSV import, keeping their ids so importing twice changes nothing. */

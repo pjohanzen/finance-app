@@ -13,15 +13,24 @@ export function CashCard({ onOpenPending }: { onOpenPending: () => void }) {
     (i) => i.status !== "COMPLETED"
   ).length;
 
-  // The three parts add up to the total.
+  // The parts add up to the total.
   const parts = [
     { label: "Free to spend", cents: cash.unlockedCents, bar: "bg-[var(--apple-blue)]" },
     {
       label: "Bills and payroll",
-      cents: cash.activeCents - cash.unlockedCents - cash.protectedCents,
+      cents: cash.heldCents,
       bar: "bg-[var(--apple-blue)] opacity-40",
     },
     { label: "Protected", cents: cash.protectedCents, bar: "bg-[var(--apple-fill-strong)]" },
+    ...(cash.overdrawnCents > 0
+      ? [
+          {
+            label: "Overdrawn accounts",
+            cents: -cash.overdrawnCents,
+            bar: "bg-[var(--apple-red)]",
+          },
+        ]
+      : []),
   ];
   const drawn = parts.reduce((sum, p) => sum + Math.max(0, p.cents), 0);
 

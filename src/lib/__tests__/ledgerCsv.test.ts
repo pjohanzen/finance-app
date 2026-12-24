@@ -498,7 +498,7 @@ describe("CSV import", () => {
       /^1: This is not a ledger file\. It has no column named Type, Side, /
     );
     expect(problems(`${csv}2026-12-16,expense\r\n`, state)).toEqual([
-      "6: This row has 2 cells. The first row has 17.",
+      "6: This row has 2 cells. The first row has 18.",
     ]);
     expect(problems(`${csv}"never closed,1\r\n2`, state)).toEqual([
       "6: A quotation mark is opened and never closed.",

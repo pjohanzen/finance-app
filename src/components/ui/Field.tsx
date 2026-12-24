@@ -141,10 +141,13 @@ export function SelectField({
 /** Picks an account that can hold money, labelled "Bank · Stash". */
 export function AccountField({
   allowExternal = false,
+  excludeId,
   placeholder,
   ...rest
 }: Omit<SelectProps, "children"> & {
   allowExternal?: boolean;
+  /** Leaves one account out, such as the one being edited. */
+  excludeId?: string;
   /** Shown as an empty first option. Leave out when a choice is always set. */
   placeholder?: string;
 }) {
@@ -152,11 +155,13 @@ export function AccountField({
   return (
     <SelectField {...rest}>
       {placeholder && <option value="">{placeholder}</option>}
-      {usableAccounts.map((account) => (
-        <option key={account.id} value={account.id}>
-          {getAccountLabel(account, state.accounts)}
-        </option>
-      ))}
+      {usableAccounts
+        .filter((account) => account.id !== excludeId)
+        .map((account) => (
+          <option key={account.id} value={account.id}>
+            {getAccountLabel(account, state.accounts)}
+          </option>
+        ))}
       {allowExternal && <option value="external">External / Credit</option>}
     </SelectField>
   );

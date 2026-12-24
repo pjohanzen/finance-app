@@ -72,15 +72,26 @@ export function getSpendableCents(
 export interface CashSummary {
   /** Everything in non-archived accounts. Pending inflows are never part of it. */
   activeCents: number;
-  /** Balances of emergency and goal accounts plus floors elsewhere. */
+  /**
+   * Emergency and goal accounts, floors elsewhere, and spending money that is only
+   * there to make up for a floor another account has fallen below.
+   */
   protectedCents: number;
   /** Daily and wants money above any floor: what a purchase may use. */
   unlockedCents: number;
+  /** Money above any floor in the other accounts, such as bills and payroll. */
+  heldCents: number;
+  /** What overdrawn accounts take off the total. The four parts add up to it. */
+  overdrawnCents: number;
 }
+
+const isSpending = (role: AccountRole) =>
+  role === "daily_expense" || role === "discretionary";
 
 export function getCashSummary(accounts: Account[]): CashSummary {
   let activeCents = 0;
   let protectedCents = 0;
+  let heldCents = 0;
   for (const account of accounts) {
     if (account.archived) continue;
     activeCents += account.balanceCents;
@@ -88,13 +99,20 @@ export function getCashSummary(accounts: Account[]): CashSummary {
     protectedCents += ACCOUNT_ROLE_META[account.role].isProtected
       ? positive
       : Math.min(positive, getFloorCents(account));
+    if (!isSpending(account.role) && !ACCOUNT_ROLE_META[account.role].isProtected) {
+      heldCents += Math.max(0, positive - getFloorCents(account));
+    }
   }
+  const unlockedCents =
+    getSpendableCents(accounts, "daily_expense") +
+    getSpendableCents(accounts, "discretionary");
+  const rest = activeCents - unlockedCents - protectedCents - heldCents;
   return {
     activeCents,
-    protectedCents,
-    unlockedCents:
-      getSpendableCents(accounts, "daily_expense") +
-      getSpendableCents(accounts, "discretionary"),
+    protectedCents: protectedCents + Math.max(0, rest),
+    unlockedCents,
+    heldCents,
+    overdrawnCents: Math.max(0, -rest),
   };
 }
 
