@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
@@ -77,6 +77,8 @@ function BuyForm({ item, onClose, onProblem }: FormProps) {
   const [rows, setRows] = useState(() =>
     firstRows(usableAccounts, item.amountCents)
   );
+  // The button stays clickable while the sheet slides away.
+  const saved = useRef(false);
 
   if (usableAccounts.length === 0) {
     return (
@@ -98,6 +100,7 @@ function BuyForm({ item, onClose, onProblem }: FormProps) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (saved.current) return;
     const { splits, errors: splitErrors } = checkSplits(rows, item.amountCents);
     const found = {
       ...splitErrors,
@@ -111,6 +114,7 @@ function BuyForm({ item, onClose, onProblem }: FormProps) {
       setFormError(result.error);
       return;
     }
+    saved.current = true;
     showToast({
       message: `Bought ${item.name} for ${money(item.amountCents)}`,
       onUndo: () => onProblem(revertPurchase(finance, item)),

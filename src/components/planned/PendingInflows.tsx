@@ -88,7 +88,7 @@ export function PendingInflows({
   const handleUndo = ({ id, name }: HistoryItem) => {
     const result = undoReceivedInflow(id);
     onProblem(getError(result));
-    if (result.ok) showToast({ message: `${name} is waiting again` });
+    if (result.ok) showToast({ message: `${name} is pending again` });
   };
 
   return (

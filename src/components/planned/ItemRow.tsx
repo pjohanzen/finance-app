@@ -29,7 +29,7 @@ export function ItemRow({
         {children}
       </div>
       <Money cents={cents} size="md" className="shrink-0" />
-      <div className="-mr-2 flex w-full items-center justify-end gap-1 sm:w-auto">
+      <div className="-mr-2 flex w-full items-center justify-end gap-1 sm:ml-auto sm:w-auto">
         {actions}
       </div>
     </li>

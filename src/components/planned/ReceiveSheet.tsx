@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
-import { getPayrollAccount } from "@/lib/accounts";
+import { getAccountLabel, getPayrollAccount } from "@/lib/accounts";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
 import { isValidISODate } from "@/lib/dates";
 import { PendingInflow } from "@/types/finance";
@@ -67,6 +67,8 @@ function ReceiveForm({ inflow, onClose, onProblem }: FormProps) {
   });
   // Chosen items by id, with the paying account. "" follows the first split.
   const [buying, setBuying] = useState<Record<string, string>>({});
+  // The button stays clickable while the sheet slides away.
+  const saved = useRef(false);
 
   if (usableAccounts.length === 0) {
     return (
@@ -95,7 +97,13 @@ function ReceiveForm({ inflow, onClose, onProblem }: FormProps) {
     const inCents = rows
       .filter((row) => row.accountId === account.id)
       .reduce((sum, row) => sum + getRowCents(row), 0);
-    return describeOutflow(account, { outCents, inCents }, money) ?? [];
+    const text = describeOutflow(
+      account,
+      { outCents, inCents },
+      money,
+      getAccountLabel(account, state.accounts)
+    );
+    return text ? { id: account.id, text } : [];
   });
 
   const handleAmount = (text: string) => {
@@ -123,6 +131,7 @@ function ReceiveForm({ inflow, onClose, onProblem }: FormProps) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (saved.current) return;
     const { splits, errors: splitErrors } = checkSplits(rows, receivedCents);
     const found = {
       ...splitErrors,
@@ -146,6 +155,7 @@ function ReceiveForm({ inflow, onClose, onProblem }: FormProps) {
       setFormError(result.error);
       return;
     }
+    saved.current = true;
     const bought = chosen.map((c) => c.item);
     const extra =
       bought.length === 0
@@ -236,9 +246,9 @@ function ReceiveForm({ inflow, onClose, onProblem }: FormProps) {
               );
             })}
           </ul>
-          {warnings.map((warning) => (
-            <InlineAlert key={warning} tone="warning">
-              {warning}
+          {warnings.map(({ id, text }) => (
+            <InlineAlert key={id} tone="warning">
+              {text}
             </InlineAlert>
           ))}
         </section>

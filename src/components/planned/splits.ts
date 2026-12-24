@@ -103,19 +103,20 @@ export function checkSplits(
 export function describeOutflow(
   account: Account,
   amounts: { outCents: number; inCents?: number },
-  money: (cents: number) => string
+  money: (cents: number) => string,
+  name = account.name
 ): string | null {
   const { outCents, inCents = 0 } = amounts;
   if (outCents <= 0) return null;
   const risk = getOutflowRisk(account, outCents - inCents);
   if (risk === "goes_negative") {
-    return `${account.name} does not hold enough, so this overdraws it.`;
+    return `${name} does not hold enough, so this overdraws it.`;
   }
   if (risk === "breaches_floor") {
-    return `This leaves ${account.name} below its ${money(getFloorCents(account))} floor.`;
+    return `This leaves ${name} below its ${money(getFloorCents(account))} floor.`;
   }
   if (ACCOUNT_ROLE_META[account.role].isProtected && outCents > inCents) {
-    return `${account.name} is money you set aside.`;
+    return `${name} is money you set aside.`;
   }
   return null;
 }

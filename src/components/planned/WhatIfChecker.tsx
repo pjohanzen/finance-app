@@ -171,7 +171,7 @@ function Checker() {
   };
 
   return (
-    <div className="flex flex-col gap-5 p-5 md:flex-row md:items-center md:gap-8">
+    <div className="flex flex-col gap-5 p-5 lg:flex-row lg:items-center lg:gap-8">
       {hasSchedule && (
         <PaceRing
           share={
