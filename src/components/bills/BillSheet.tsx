@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
@@ -26,12 +26,16 @@ function readInt(text: string, min: number, max: number): number | null {
 
 export function BillSheet({
   open,
+  openId,
   bill,
   onClose,
+  onProblem,
 }: {
   open: boolean;
+  openId: number;
   bill: Bill | null;
   onClose: () => void;
+  onProblem: (error: string | null) => void;
 }) {
   return (
     <SheetModal
@@ -39,12 +43,20 @@ export function BillSheet({
       onClose={onClose}
       title={bill ? "Edit bill" : "Add bill"}
     >
-      <BillForm bill={bill} onClose={onClose} />
+      <BillForm key={openId} bill={bill} onClose={onClose} onProblem={onProblem} />
     </SheetModal>
   );
 }
 
-function BillForm({ bill, onClose }: { bill: Bill | null; onClose: () => void }) {
+function BillForm({
+  bill,
+  onClose,
+  onProblem,
+}: {
+  bill: Bill | null;
+  onClose: () => void;
+  onProblem: (error: string | null) => void;
+}) {
   const { state, addBill, updateBill, deleteBill, restoreBill } = useFinance();
   const { showToast } = useUndoToast();
   const { cutoffs } = state.paySchedule;
@@ -69,6 +81,8 @@ function BillForm({ bill, onClose }: { bill: Bill | null; onClose: () => void })
   const [months, setMonths] = useState(bill?.remainingMonths?.toString() ?? "");
   const [category, setCategory] = useState(bill?.category ?? "");
   const [notes, setNotes] = useState(bill?.notes ?? "");
+  // Prevent a second click while the sheet animates out.
+  const saved = useRef(false);
 
   const annual = frequency === "annual";
   const cutoffDay = cutoffs.find((c) => c.id === cutoffId)?.dayOfMonth;
@@ -83,6 +97,7 @@ function BillForm({ bill, onClose }: { bill: Bill | null; onClose: () => void })
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (saved.current) return;
     const amountCents = parseAmountToCents(amount) ?? 0;
     const day = dueDay.trim() ? readInt(dueDay, 1, 31) : null;
     const monthsLeft = readInt(months, 0, 600);
@@ -121,27 +136,41 @@ function BillForm({ bill, onClose }: { bill: Bill | null; onClose: () => void })
       setFormError(result.error);
       return;
     }
-    const saved = result.value;
+    saved.current = true;
+    const savedBill = result.value;
     showToast({
-      message: bill ? `Saved ${saved.name}` : `Added ${saved.name}`,
+      message: bill ? `Saved ${savedBill.name}` : `Added ${savedBill.name}`,
       onUndo: () => {
-        deleteBill(saved.id);
-        if (bill) restoreBill(bill);
+        const removed = deleteBill(savedBill.id);
+        if (!removed.ok) {
+          onProblem(removed.error);
+          return;
+        }
+        if (bill) {
+          const restored = restoreBill(bill);
+          onProblem(restored.ok ? null : restored.error);
+        } else {
+          onProblem(null);
+        }
       },
     });
     onClose();
   };
 
   const handleDelete = () => {
-    if (!bill) return;
+    if (!bill || saved.current) return;
     const result = deleteBill(bill.id);
     if (!result.ok) {
       setFormError(result.error);
       return;
     }
+    saved.current = true;
     showToast({
       message: `Deleted ${bill.name}`,
-      onUndo: () => restoreBill(result.value),
+      onUndo: () => {
+        const restored = restoreBill(result.value);
+        onProblem(restored.ok ? null : restored.error);
+      },
     });
     onClose();
   };

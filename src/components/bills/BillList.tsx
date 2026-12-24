@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { Pencil, Plus } from "lucide-react";
 import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
@@ -16,6 +16,7 @@ import { parseISODate } from "@/lib/dates";
 import { Bill } from "@/types/finance";
 import { BillSheet } from "@/components/bills/BillSheet";
 import { PayBillSheet } from "@/components/bills/PayBillSheet";
+import { useSheet } from "@/components/bills/useSheet";
 import { Button, IconButton } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { GroupedList } from "@/components/ui/GroupedList";
@@ -57,10 +58,12 @@ function BillRow({
   bill,
   onEdit,
   onPay,
+  onProblem,
 }: {
   bill: Bill;
   onEdit: () => void;
   onPay: () => void;
+  onProblem: (error: string | null) => void;
 }) {
   const { state, today, updateBill } = useFinance();
   const { date } = useFormat();
@@ -103,8 +106,9 @@ function BillRow({
         cents={bill.amountCents}
         size="md"
         tone={bill.active ? "default" : "muted"}
+        className="shrink-0"
       />
-      <div className="-mr-2 flex w-full items-center justify-end gap-1 sm:w-auto">
+      <div className="-mr-2 flex w-full items-center justify-end gap-1 sm:ml-auto sm:w-auto">
         <Button
           size="sm"
           variant="tinted"
@@ -119,7 +123,10 @@ function BillRow({
         </IconButton>
         <Switch
           checked={bill.active}
-          onChange={(active) => updateBill(bill.id, { active })}
+          onChange={(active) => {
+            const result = updateBill(bill.id, { active });
+            onProblem(result.ok ? null : result.error);
+          }}
           label={`${bill.name} is active`}
         />
       </div>
@@ -127,16 +134,16 @@ function BillRow({
   );
 }
 
-export function BillList({ onSetPayDates }: { onSetPayDates: () => void }) {
+export function BillList({
+  onSetPayDates,
+  onProblem,
+}: {
+  onSetPayDates: () => void;
+  onProblem: (error: string | null) => void;
+}) {
   const { state } = useFinance();
   const { cutoffs } = state.paySchedule;
-  const [sheet, setSheet] = useState<"edit" | "pay" | null>(null);
-  const [selected, setSelected] = useState<Bill | null>(null);
-
-  const open = (kind: "edit" | "pay", bill: Bill | null) => {
-    setSelected(bill);
-    setSheet(kind);
-  };
+  const sheet = useSheet<"edit" | "pay", Bill>();
 
   if (cutoffs.length === 0 && state.bills.length === 0) {
     return (
@@ -161,8 +168,9 @@ export function BillList({ onSetPayDates }: { onSetPayDates: () => void }) {
         <BillRow
           key={bill.id}
           bill={bill}
-          onEdit={() => open("edit", bill)}
-          onPay={() => open("pay", bill)}
+          onEdit={() => sheet.open("edit", bill)}
+          onPay={() => sheet.open("pay", bill)}
+          onProblem={onProblem}
         />
       ))}
     </ul>
@@ -177,7 +185,7 @@ export function BillList({ onSetPayDates }: { onSetPayDates: () => void }) {
     <div className="space-y-6">
       <div className="flex justify-end">
         <Button
-          onClick={() => open("edit", null)}
+          onClick={() => sheet.open("edit", null)}
           icon={<Plus className="h-4 w-4" strokeWidth={1.75} />}
         >
           Add Bill
@@ -227,14 +235,18 @@ export function BillList({ onSetPayDates }: { onSetPayDates: () => void }) {
       )}
 
       <BillSheet
-        open={sheet === "edit"}
-        bill={selected}
-        onClose={() => setSheet(null)}
+        open={sheet.kind === "edit"}
+        openId={sheet.openId}
+        bill={sheet.item}
+        onClose={sheet.close}
+        onProblem={onProblem}
       />
       <PayBillSheet
-        open={sheet === "pay"}
-        bill={selected}
-        onClose={() => setSheet(null)}
+        open={sheet.kind === "pay"}
+        openId={sheet.openId}
+        bill={sheet.item}
+        onClose={sheet.close}
+        onProblem={onProblem}
       />
     </div>
   );
