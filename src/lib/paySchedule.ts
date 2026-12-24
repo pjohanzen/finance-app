@@ -55,54 +55,37 @@ export function getNextPayDate(
   return candidates[0] ?? null;
 }
 
-/**
- * Auto-detects the most relevant cutoff wave for a payout arriving on `referenceDate`.
- * Picks the cutoff whose dayOfMonth is closest on or before today (wrapping to previous month).
- */
+/** The date with this day of the month that is closest to `referenceDate`. Ties go to the earlier one. */
+export function getNearestDate(dayOfMonth: number, referenceDate: Date): Date {
+  const today = startOfDay(referenceDate);
+  const distance = (date: Date) => Math.abs(diffDays(today, date));
+  return [-1, 0, 1]
+    .map((offset) =>
+      clampDayToMonth(
+        today.getFullYear(),
+        today.getMonth() + offset,
+        dayOfMonth
+      )
+    )
+    .reduce((best, date) => (distance(date) < distance(best) ? date : best));
+}
+
+/** The cutoff whose date is closest to `referenceDate`. Ties go to the earlier date. */
 export function detectCurrentCutoff(
   schedule: PaySchedule,
   referenceDate: Date = new Date()
 ): PayCutoff | null {
-  if (!schedule.cutoffs || schedule.cutoffs.length === 0) {
-    return null;
-  }
-
   const today = startOfDay(referenceDate);
-  const candidates: Array<{ date: Date; cutoff: PayCutoff; diff: number }> = [];
-
-  for (const cutoff of schedule.cutoffs) {
-    const currentMonthDate = clampDayToMonth(
-      today.getFullYear(),
-      today.getMonth(),
-      cutoff.dayOfMonth
+  const nearest = schedule.cutoffs
+    .map((cutoff) => {
+      const date = getNearestDate(cutoff.dayOfMonth, today);
+      return { cutoff, date, distance: Math.abs(diffDays(today, date)) };
+    })
+    .sort(
+      (a, b) =>
+        a.distance - b.distance || a.date.getTime() - b.date.getTime()
     );
-    const prevMonthDate = clampDayToMonth(
-      today.getFullYear(),
-      today.getMonth() - 1,
-      cutoff.dayOfMonth
-    );
-    const nextMonthDate = clampDayToMonth(
-      today.getFullYear(),
-      today.getMonth() + 1,
-      cutoff.dayOfMonth
-    );
-
-    for (const d of [prevMonthDate, currentMonthDate, nextMonthDate]) {
-      candidates.push({
-        date: d,
-        cutoff,
-        diff: Math.abs(diffDays(today, d)),
-      });
-    }
-  }
-
-  // Prefer closest date; if tied, prefer the one on or before today
-  candidates.sort((a, b) => {
-    if (a.diff !== b.diff) return a.diff - b.diff;
-    return a.date.getTime() - b.date.getTime();
-  });
-
-  return candidates[0]?.cutoff ?? schedule.cutoffs[0];
+  return nearest[0]?.cutoff ?? null;
 }
 
 /**

@@ -84,6 +84,12 @@ Apple HIG: grouped lists, one blue accent, quiet surfaces. Light and dark themes
 | Need | Use |
 |---|---|
 | Card or list | `GroupedList` with `GroupedRow`. Never a card inside a card |
+| Money and dates inside a sentence | `useFormat()` gives `money(cents)` and `date(iso)` |
+| Errors by field | `useFieldErrors()` |
+| On and off | `Switch` with a `label` |
+| History, archive | `Disclosure` |
+| One ledger entry in a list | `TransactionSummary` from `components/ledger/` |
+| File download | `downloadFile` from `lib/download.ts` |
 | Button | `Button` (`primary` once per view or sheet, then `secondary`, `tinted`, `plain`, `danger`), `IconButton` with a `label` |
 | Form control | `TextField`, `MoneyField`, `DateField`, `SelectField`, `AccountField` |
 | Dialog | `SheetModal` with a `title` |
@@ -142,9 +148,9 @@ View props are fixed: `DashboardView({ onNavigate, onOpenSettings, onOpenQuickLo
 | Work | Model | Status |
 |---|---|---|
 | Architecture, core logic, payday, assistant, integration, sign-off | Claude Opus 5.6 | in progress |
-| A · Dashboard | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | in progress |
-| B · Bills and Planned | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | in progress |
-| C · Ledger and CSV | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | in progress |
+| A · Dashboard | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | see section 8 |
+| B · Bills and Planned | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | see section 8 |
+| C · Ledger and CSV | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | see section 8 |
 | D · E2E | Claude Opus 5.6 | waits for A to C |
 | Independent cross-review | Gemini, once the quota resets | waiting |
 
@@ -157,14 +163,18 @@ If a model is rate-limited or fails twice: UI and test work goes to Gemini Heliu
 | 15:40 | A, B, C | Gemini Neon | Gemini Helium (tried with A) | Antigravity quota used up seconds after the start; no files changed |
 | 15:42 | A, B, C, D | Gemini Helium | Claude Opus 5.6 | Same quota: it covers every Gemini model on the account and resets around 20:15 |
 
-The four worktrees held no changes and were removed. Opus builds A to C one after another on `release/v2`, so there is nothing to merge.
+The four worktrees held no changes and were removed. Opus built A and half of B directly on `release/v2`. The rest runs in parallel as Claude delegates.
 
 ## 8. Progress
 
 - [x] V1 audited, repository initialised, `v1-baseline` tagged
 - [x] Core logic, storage migration, shared UI kit, Payday Router
-- [ ] A, B, C built and merged
-- [ ] Shell, onboarding, assistant hardening
+- [x] Shell, onboarding, settings, error pages, assistant hardening
+- [x] A · Dashboard
+- [x] B1 · Bills, pay dates, rules, email script
+- [ ] B2 · Planned and Inflows (Claude delegate, own worktree)
+- [ ] C · Ledger and CSV (Claude delegate, own worktree)
+- [ ] Independent review of the money logic (Claude delegate, read only)
 - [ ] E2E at 375×812 and 1280×800
 - [ ] All gates passed
 - [ ] Worktrees pruned
@@ -186,8 +196,18 @@ Found in V1:
 | The Apps Script split payouts in a different order from the app | Fixed, with a parity test |
 | Undo after "Confirm All" in the assistant reversed only the last action | Fixed |
 | ESLint was configured but not installed | Fixed |
+| Settings opened with default values, so saving overwrote the user's own | Fixed: fields load when the sheet opens |
+| Anyone who found a deployed copy could use the owner's Gemini key | Fixed: off in production until an access code is set |
+| Provider error text was shown in the browser | Fixed |
 | High-severity advisory in a build dependency (`postcss`) | Fixed |
+
+Found in V2 while building:
+
+| Problem | Status |
+|---|---|
+| A bill paid from Bills stayed unticked in an open payday checklist, so it could be paid twice | Fixed, with a test |
+| A bill paid early was listed again on the next payday | Fixed, with a test |
 
 ## 10. Blockers
 
-None.
+Gemini quota on Antigravity is used up until about 20:15 on 2026-12-24. Work continues on Claude.

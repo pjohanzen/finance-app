@@ -22,11 +22,18 @@ import {
 } from "@/lib/allocationEngine";
 import { getBillStatus, isBillPayable } from "@/lib/bills";
 import { generateId, MAX_AMOUNT_CENTS, todayISODate } from "@/lib/currency";
-import { diffDays, isValidISODate, parseISODate } from "@/lib/dates";
+import {
+  clampDayToMonth,
+  diffDays,
+  isValidISODate,
+  parseISODate,
+  toISODate,
+} from "@/lib/dates";
 import {
   applyTransactionToAccounts,
   applyTransactionToBills,
 } from "@/lib/ledger";
+import { getNearestDate } from "@/lib/paySchedule";
 
 export type StateResult<T> =
   | { ok: true; state: FinanceState; value: T }
@@ -711,7 +718,10 @@ export function restoreBill(state: FinanceState, bill: Bill): StateResult<Bill> 
   return done({ ...state, bills: [...state.bills, restored] }, restored);
 }
 
-/** Logs a payment for the bill's earliest unpaid due date. */
+/**
+ * Logs a payment for the bill's earliest unpaid due date. If an open payday
+ * checklist is waiting for the same payment, this ticks it, so it is not paid twice.
+ */
 export function payBill(
   state: FinanceState,
   params: {
@@ -728,6 +738,15 @@ export function payBill(
     transactions: state.transactions,
     cutoffs: state.paySchedule.cutoffs,
   });
+  const itemKey = `bill:${bill.id}`;
+  const waitingRun = state.paydayRuns.find(
+    (run) =>
+      run.status === "open" &&
+      run.items.some(
+        (i) => i.key === itemKey && (i.billPeriod ?? null) === nextDueDate
+      ) &&
+      !getConfirmedItems(run, state.transactions).has(itemKey)
+  );
   const result = addTransactions(state, [
     {
       type: "bill_paid",
@@ -739,6 +758,9 @@ export function payBill(
       cutoffId: bill.cutoffId || null,
       billId: bill.id,
       billPeriod: nextDueDate,
+      ...(waitingRun
+        ? { paydayRunId: waitingRun.id, paydayItemKey: itemKey }
+        : {}),
     },
   ]);
   return result.ok ? done(result.state, result.value[0]) : result;
@@ -807,11 +829,25 @@ export function startPaydayRun(
       toAccountId: line.targetAccountId,
     });
   }
+  // This payout covers bills due before the same cutoff comes around again.
+  const cutoffDate = getNearestDate(
+    cutoff.dayOfMonth,
+    parseISODate(input.payoutDate)!
+  );
+  const coveredUntil = toISODate(
+    clampDayToMonth(
+      cutoffDate.getFullYear(),
+      cutoffDate.getMonth() + 1,
+      cutoff.dayOfMonth
+    )
+  );
   for (const bill of plan.dueBills) {
-    const { nextDueDate } = getBillStatus(bill, {
+    const { nextDueDate, lastPaidPeriod } = getBillStatus(bill, {
       transactions: state.transactions,
       cutoffs: state.paySchedule.cutoffs,
     });
+    // Paid early: the split still refills that money, but nothing is left to pay.
+    if (lastPaidPeriod && nextDueDate && nextDueDate >= coveredUntil) continue;
     items.push({
       key: `bill:${bill.id}`,
       kind: "bill",

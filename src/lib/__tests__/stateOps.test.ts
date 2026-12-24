@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCashSummary, getFloorStatus, getOutflowRisk } from "@/lib/accounts";
 import { findBalanceDrift, getFlowTotals, toLedgerEntries } from "@/lib/ledger";
 import * as ops from "@/lib/stateOps";
@@ -206,6 +206,13 @@ describe("protected floors", () => {
 });
 
 describe("payday run", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 16, 9), toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const start = () => {
     const setup = threeBankState();
     const [first] = setup.state.paySchedule.cutoffs;
@@ -279,6 +286,57 @@ describe("payday run", () => {
     expect(
       months(unwrap(ops.unconfirmPaydayItems(paid, run.id, [key])).state)
     ).toBe(3);
+  });
+
+  it("ticks the checklist when the same bill is paid from the bills list", () => {
+    const { state, value: run, bill, byName } = start();
+    const billsId = byName("Bills").id;
+    const paid = unwrap(
+      ops.payBill(state, { billId: bill.id, accountId: billsId })
+    ).state;
+    const confirmed = ops.getConfirmedItems(run, paid.transactions);
+    expect([...confirmed.keys()]).toEqual([`bill:${bill.id}`]);
+
+    const again = unwrap(
+      ops.confirmPaydayItems(paid, run.id, [`bill:${bill.id}`])
+    );
+    expect(again.value).toEqual([]);
+    expect(balanceOf(again.state, billsId)).toBe(-200_000);
+
+    // Paying once more is for the next month, so it is not part of this payday.
+    const next = unwrap(
+      ops.payBill(paid, { billId: bill.id, accountId: billsId })
+    );
+    expect(next.value.paydayRunId).toBeUndefined();
+    expect(next.value.billPeriod).toBe("2027-02-01");
+  });
+
+  it("does not list a bill that was already paid early, but still funds it", () => {
+    const { state, value: first, bill, byName } = start();
+    const closed = unwrap(ops.closePaydayRun(state, first.id)).state;
+    const paid = unwrap(
+      ops.payBill(closed, { billId: bill.id, accountId: byName("Bills").id })
+    ).state;
+    const startAgain = (payoutDate: string) =>
+      unwrap(
+        ops.startPaydayRun(paid, {
+          cutoffId: bill.cutoffId,
+          payoutCents: 2_540_386,
+          payoutDate,
+          sourceAccountId: byName("Payroll Landing").id,
+          billsAccountId: byName("Bills").id,
+        })
+      ).value;
+
+    const january = startAgain("2026-12-30");
+    expect(january.items.some((i) => i.kind === "bill")).toBe(false);
+    expect(
+      january.items.find((i) => i.toAccountId === byName("Bills").id)!.amountCents
+    ).toBe(200_000);
+    const february = startAgain("2027-02-01");
+    expect(february.items.find((i) => i.kind === "bill")!.billPeriod).toBe(
+      "2027-02-01"
+    );
   });
 
   it("will not remove the payout while its transfers remain", () => {
