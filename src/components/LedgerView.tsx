@@ -1,426 +1,246 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { Pencil, Trash2, Search, ArrowLeftRight } from "lucide-react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
+import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
-import { Transaction, TransactionType } from "@/types/finance";
-import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
+import { downloadFile } from "@/lib/download";
+import { findBalanceDrift, sortTransactions } from "@/lib/ledger";
+import { exportLedgerCsv } from "@/lib/ledgerCsv";
+import { Transaction } from "@/types/finance";
 import { QuickLogMode } from "@/components/QuickLogSheet";
-import { Money } from "@/components/ui/Money";
+import { EntryRow } from "@/components/ledger/EntryRow";
+import { EntrySheet } from "@/components/ledger/EntrySheet";
+import { ImportSheet } from "@/components/ledger/ImportSheet";
+import { LedgerFilterBar } from "@/components/ledger/LedgerFilterBar";
+import { LedgerTotals } from "@/components/ledger/LedgerTotals";
+import {
+  buildSearchIndex,
+  countFilters,
+  filterTransactions,
+  groupByDate,
+  LedgerFilters,
+  NO_FILTERS,
+} from "@/components/ledger/ledgerFilters";
+import { getPartyLabel } from "@/components/ledger/TransactionSummary";
+import { Button } from "@/components/ui/Button";
+import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { GroupedList } from "@/components/ui/GroupedList";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { SheetModal } from "@/components/ui/SheetModal";
-import { StatusBadge, BadgeVariant } from "@/components/ui/StatusBadge";
+
+/** Entries drawn at a time, so a ledger with thousands of them stays fast. */
+const PAGE_SIZE = 100;
 
 interface LedgerViewProps {
   onOpenQuickLog: (mode?: QuickLogMode) => void;
 }
 
-const TYPE_META: Record<
-  TransactionType,
-  { label: string; variant: BadgeVariant }
-> = {
-  expense: { label: "Expense", variant: "negative" },
-  transfer: { label: "Transfer", variant: "accent" },
-  income: { label: "Income", variant: "positive" },
-  bill_paid: { label: "Bill Paid", variant: "warning" },
-  adjustment: { label: "Adjustment", variant: "neutral" },
-};
-
 export function LedgerView({ onOpenQuickLog }: LedgerViewProps) {
-  const { state, restoreTransactions, updateTransaction, deleteTransactions } =
-    useFinance();
+  const { state, today, deleteTransactions, restoreTransactions } = useFinance();
+  const { money, date } = useFormat();
   const { showToast } = useUndoToast();
-  const { currencySymbol } = state.settings;
+  const { transactions, accounts, bills } = state;
 
-  const [accountFilter, setAccountFilter] = useState("all");
-  const [cutoffFilter, setCutoffFilter] = useState("all");
-  const [typeFilter, setTypeFilter] = useState<"all" | TransactionType>("all");
-  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
-  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
-  const [editAmount, setEditAmount] = useState("");
-  const [editDate, setEditDate] = useState("");
-  const [editCategory, setEditCategory] = useState("");
-  const [editNote, setEditNote] = useState("");
-  const [editAccountId, setEditAccountId] = useState("");
-  const [editToAccountId, setEditToAccountId] = useState("");
+  const newestFirst = useMemo(
+    () => sortTransactions(transactions),
+    [transactions]
+  );
+  const searchIndex = useMemo(
+    () => buildSearchIndex({ transactions, accounts, bills }),
+    [transactions, accounts, bills]
+  );
+  const filtered = useMemo(
+    () => filterTransactions(newestFirst, filters, searchIndex),
+    [newestFirst, filters, searchIndex]
+  );
+  const days = useMemo(
+    () => groupByDate(filtered.slice(0, shown)),
+    [filtered, shown]
+  );
+  const drift = useMemo(
+    () => findBalanceDrift(accounts, transactions),
+    [accounts, transactions]
+  );
 
-  const accountNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const a of state.accounts) map.set(a.id, a.name);
-    return map;
-  }, [state.accounts]);
+  const changeFilters = (patch: Partial<LedgerFilters>) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
+    setShown(PAGE_SIZE);
+  };
+  const clearFilters = () => changeFilters(NO_FILTERS);
 
-  const cutoffLabelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const c of state.paySchedule.cutoffs) map.set(c.id, c.label);
-    return map;
-  }, [state.paySchedule.cutoffs]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return state.transactions.filter((tx) => {
-      if (typeFilter !== "all" && tx.type !== typeFilter) return false;
-      if (
-        accountFilter !== "all" &&
-        tx.accountId !== accountFilter &&
-        tx.toAccountId !== accountFilter
-      ) {
-        return false;
+  const handleDelete = useCallback(
+    (tx: Transaction) => {
+      const result = deleteTransactions([tx.id]);
+      if (!result.ok) {
+        setProblem(result.error);
+        return;
       }
-      if (cutoffFilter !== "all" && tx.cutoffId !== cutoffFilter) return false;
-      if (q) {
-        const hay =
-          `${tx.category} ${tx.note} ${tx.externalSourceLabel ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [state.transactions, typeFilter, accountFilter, cutoffFilter, query]);
+      setProblem(null);
+      showToast({
+        message: `Deleted entry of ${money(Math.abs(tx.amountCents))}`,
+        onUndo: () => {
+          const undone = restoreTransactions(result.value);
+          if (!undone.ok) setProblem(undone.error);
+        },
+      });
+    },
+    [deleteTransactions, restoreTransactions, showToast, money]
+  );
 
-  const openEdit = (tx: Transaction) => {
-    setEditingTx(tx);
-    setEditAmount(centsToInputValue(tx.amountCents));
-    setEditDate(tx.date);
-    setEditCategory(tx.category);
-    setEditNote(tx.note);
-    setEditAccountId(tx.accountId);
-    setEditToAccountId(tx.toAccountId ?? "");
-  };
+  const isFiltered = countFilters(filters) > 0;
+  const handleExport = () =>
+    downloadFile(
+      `payday-router-ledger-${isFiltered ? "filtered-" : ""}${today}.csv`,
+      exportLedgerCsv(filtered, accounts),
+      "text/csv;charset=utf-8"
+    );
 
-  const handleSaveEdit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingTx) return;
-    const cents = parseAmountToCents(editAmount);
-    if (!cents || cents <= 0) return;
-
-    updateTransaction(editingTx.id, {
-      amountCents: cents,
-      date: editDate,
-      category: editCategory.trim() || editingTx.category,
-      note: editNote.trim(),
-      accountId: editAccountId,
-      toAccountId:
-        editingTx.type === "transfer" ? editToAccountId || null : undefined,
-    });
-    setEditingTx(null);
-  };
-
-  const handleDeleteWithUndo = (tx: Transaction) => {
-    deleteTransactions([tx.id]);
-    showToast({
-      message: `Deleted ${tx.category}`,
-      onUndo: () => restoreTransactions([tx]),
-    });
-  };
+  const importButton = (
+    <Button size="sm" variant="secondary" onClick={() => setImporting(true)}>
+      Import CSV
+    </Button>
+  );
 
   return (
-    <div className="space-y-4">
-      {/* Segmented Type Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="overflow-x-auto">
-          <SegmentedControl
-            layoutId="ledger-type-filter"
-            label="Entry type"
-            size="sm"
-            value={typeFilter}
-            onChange={setTypeFilter}
-            options={[
-              { value: "all", label: "All" },
-              { value: "expense", label: "Expense" },
-              { value: "transfer", label: "Transfer" },
-              { value: "income", label: "Income" },
-              { value: "bill_paid", label: "Bills" },
-            ]}
-          />
-        </div>
+    <div className="space-y-6">
+      {problem && <InlineAlert tone="error">{problem}</InlineAlert>}
+      {drift.map(({ accountId, driftCents }) => (
+        <InlineAlert key={accountId} tone="warning">
+          {getPartyLabel(accountId, accounts)} holds{" "}
+          {money(Math.abs(driftCents))} {driftCents > 0 ? "more" : "less"} than
+          its starting balance and entries add up to. Compare it with your bank,
+          then correct the balance on the Dashboard.
+        </InlineAlert>
+      ))}
 
-        <button
+      <div className="grid grid-cols-3 gap-2 sm:flex">
+        <Button size="sm" onClick={() => onOpenQuickLog("expense")}>
+          Log Expense
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => onOpenQuickLog("income")}
+        >
+          Log Income
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
           onClick={() => onOpenQuickLog("transfer")}
-          disabled={state.accounts.length === 0}
-          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[var(--apple-fill-subtle)] px-3.5 text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-fill)] active:scale-95 disabled:opacity-40"
         >
-          <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={1.75} />
           Transfer
-        </button>
+        </Button>
       </div>
 
-      {/* Search & Secondary Filters */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--apple-text-secondary)]"
-            strokeWidth={1.75}
+      {transactions.length === 0 ? (
+        <GroupedList>
+          <EmptyState
+            title="No entries yet"
+            description={
+              accounts.length === 0
+                ? "Add an account on the Dashboard first. What you spend, receive, and move is then listed here."
+                : "What you spend, receive, and move is listed here. You can also import a CSV file you exported before."
+            }
+            action={importButton}
           />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search category or note"
-            className="min-h-[38px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] pl-9 pr-3 text-xs focus:border-[var(--apple-blue)] focus:outline-none"
+        </GroupedList>
+      ) : (
+        <>
+          <LedgerFilterBar
+            filters={filters}
+            onChange={changeFilters}
+            onClear={clearFilters}
           />
-        </div>
-
-        <select
-          value={accountFilter}
-          onChange={(e) => setAccountFilter(e.target.value)}
-          className="min-h-[38px] rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-xs focus:border-[var(--apple-blue)] focus:outline-none"
-        >
-          <option value="all">All Accounts</option>
-          {state.accounts.map((acc) => (
-            <option key={acc.id} value={acc.id}>
-              {acc.name}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={cutoffFilter}
-          onChange={(e) => setCutoffFilter(e.target.value)}
-          className="min-h-[38px] rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-xs focus:border-[var(--apple-blue)] focus:outline-none"
-        >
-          <option value="all">All Cutoffs</option>
-          {state.paySchedule.cutoffs.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Inset Grouped Transaction List */}
-      <GroupedList title={`Transactions (${filtered.length})`}>
-        {filtered.length === 0 ? (
-          <div className="px-6 py-12 text-center text-sm text-[var(--apple-text-secondary)]">
-            {state.transactions.length === 0
-              ? "No transactions logged yet. Press N or click Log to record an expense or transfer."
-              : "No transactions match the selected filters."}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--apple-divider)] text-[11px] font-medium text-[var(--apple-text-secondary)]">
-                  <th className="px-4 py-2.5 font-medium">Date</th>
-                  <th className="px-4 py-2.5 font-medium">Type</th>
-                  <th className="px-4 py-2.5 font-medium">Account</th>
-                  <th className="px-4 py-2.5 font-medium">Description</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Amount</th>
-                  <th className="w-20 px-4 py-2.5 text-right font-medium" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--apple-divider)]">
-                {filtered.map((tx) => {
-                  const meta = TYPE_META[tx.type];
-                  const fromName =
-                    tx.accountId === "external"
-                      ? tx.externalSourceLabel || "External / Credit"
-                      : accountNameById.get(tx.accountId) ?? "Deleted Account";
-                  const toName = tx.toAccountId
-                    ? accountNameById.get(tx.toAccountId) ?? "Deleted Account"
-                    : null;
-
-                  const moneySign =
-                    tx.type === "income"
-                      ? "plus"
-                      : tx.type === "expense" || tx.type === "bill_paid"
-                      ? "minus"
-                      : "none";
-                  const moneyTone =
-                    tx.type === "income"
-                      ? "positive"
-                      : tx.type === "expense" || tx.type === "bill_paid"
-                      ? "negative"
-                      : "default";
-
-                  return (
-                    <tr
-                      key={tx.id}
-                      className="transition hover:bg-[var(--apple-hover)]"
-                    >
-                      <td className="whitespace-nowrap px-4 py-3 text-[11px] text-[var(--apple-text-secondary)] tabular-nums">
-                        {tx.date}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <StatusBadge variant={meta.variant} dot>
-                          {meta.label}
-                        </StatusBadge>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-[var(--apple-text)]">
-                        {tx.type === "transfer" && toName
-                          ? `${fromName} → ${toName}`
-                          : fromName}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="font-medium text-[var(--apple-text)]">
-                          {tx.category}
-                        </span>
-                        {tx.note && (
-                          <span className="ml-1.5 text-[var(--apple-text-secondary)]">
-                            · {tx.note}
-                          </span>
-                        )}
-                        {tx.cutoffId && cutoffLabelById.has(tx.cutoffId) && (
-                          <span className="ml-2 text-[10px] text-[var(--apple-text-secondary)]">
-                            {cutoffLabelById.get(tx.cutoffId)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <Money
-                          cents={tx.amountCents}
-                          size="sm"
-                          sign={moneySign}
-                          tone={moneyTone}
-                        />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            onClick={() => openEdit(tx)}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--apple-text-secondary)] transition hover:bg-[var(--apple-fill-subtle)] hover:text-[var(--apple-text)] active:scale-95"
-                            title="Edit transaction"
-                          >
-                            <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteWithUndo(tx)}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--apple-text-secondary)] transition hover:bg-[var(--apple-red-subtle)] hover:text-[var(--apple-red)] active:scale-95"
-                            title="Delete transaction"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </GroupedList>
-
-      {/* Edit Transaction Sheet */}
-      <SheetModal
-        open={Boolean(editingTx)}
-        onClose={() => setEditingTx(null)}
-        title="Edit Transaction"
-        maxWidthClass="sm:max-w-md"
-      >
-        {editingTx && (
-          <form onSubmit={handleSaveEdit} className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                  Amount ({currencySymbol})
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  value={editAmount}
-                  onChange={(e) => setEditAmount(e.target.value)}
-                  className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm font-medium tabular-nums focus:border-[var(--apple-blue)] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                  Date
-                </label>
-                <input
-                  type="date"
-                  value={editDate}
-                  onChange={(e) => setEditDate(e.target.value)}
-                  className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm tabular-nums focus:border-[var(--apple-blue)] focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                {editingTx.type === "transfer" ? "From Account" : "Account"}
-              </label>
-              <select
-                value={editAccountId}
-                onChange={(e) => setEditAccountId(e.target.value)}
-                className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
-              >
-                {editingTx.type === "transfer" && (
-                  <option value="external">External / Credit Source</option>
-                )}
-                {state.accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {editingTx.type === "transfer" && (
-              <div>
-                <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                  To Account
-                </label>
-                <select
-                  value={editToAccountId}
-                  onChange={(e) => setEditToAccountId(e.target.value)}
-                  className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
+          <LedgerTotals
+            entries={filtered}
+            accountLabel={
+              filters.accountId
+                ? getPartyLabel(filters.accountId, accounts)
+                : undefined
+            }
+            actions={
+              <span className="flex flex-wrap gap-2">
+                {importButton}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={filtered.length === 0}
+                  onClick={handleExport}
                 >
-                  {state.accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+                  {isFiltered ? "Export Filtered" : "Export All"}
+                </Button>
+              </span>
+            }
+          />
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                  Category
-                </label>
-                <input
-                  type="text"
-                  value={editCategory}
-                  onChange={(e) => setEditCategory(e.target.value)}
-                  className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                  Note
-                </label>
-                <input
-                  type="text"
-                  value={editNote}
-                  onChange={(e) => setEditNote(e.target.value)}
-                  className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
-                />
-              </div>
+          {filtered.length === 0 && (
+            <GroupedList>
+              <EmptyState
+                title="No entries match"
+                description="Change the search or the filters to see more."
+                action={
+                  <Button size="sm" variant="secondary" onClick={clearFilters}>
+                    Clear Filters
+                  </Button>
+                }
+              />
+            </GroupedList>
+          )}
+          {days.map((day) => (
+            <GroupedList
+              key={day.date}
+              title={
+                day.date === today
+                  ? "Today"
+                  : date(day.date, { weekday: true })
+              }
+            >
+              <ul>
+                {day.entries.map((tx) => (
+                  <EntryRow
+                    key={tx.id}
+                    tx={tx}
+                    accountId={filters.accountId}
+                    onEdit={setEditing}
+                    onDelete={handleDelete}
+                  />
+                ))}
+              </ul>
+            </GroupedList>
+          ))}
+          {filtered.length > shown && (
+            <div className="flex flex-col items-center gap-2">
+              <p className="text-xs text-[var(--apple-text-secondary)]">
+                Showing {shown} of {filtered.length} entries
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setShown(shown + PAGE_SIZE)}
+              >
+                Show More
+              </Button>
             </div>
+          )}
+        </>
+      )}
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingTx(null)}
-                className="min-h-[40px] rounded-xl px-4 text-sm font-medium text-[var(--apple-text-secondary)] hover:bg-[var(--apple-hover)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="min-h-[40px] rounded-xl bg-[var(--apple-blue)] px-5 text-sm font-medium text-white hover:bg-[var(--apple-blue-hover)] active:scale-95"
-              >
-                Save Changes
-              </button>
-            </div>
-          </form>
-        )}
-      </SheetModal>
+      <EntrySheet
+        tx={editing}
+        onClose={() => setEditing(null)}
+        onUndoFailed={setProblem}
+      />
+      <ImportSheet
+        open={importing}
+        onClose={() => setImporting(false)}
+        onUndoFailed={setProblem}
+      />
     </div>
   );
 }

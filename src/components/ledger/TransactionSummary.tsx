@@ -41,7 +41,7 @@ export function TransactionSummary({
   const isTransfer = tx.type === "transfer";
   const title = isTransfer
     ? `${from} → ${getPartyLabel(tx.toAccountId, accounts)}`
-    : tx.note || tx.category;
+    : tx.note || tx.category || TYPE_LABELS[tx.type];
   const details = [
     date,
     isTransfer ? "Transfer" : from,
