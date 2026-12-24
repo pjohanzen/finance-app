@@ -2,6 +2,9 @@ import { FinanceState } from "@/types/finance";
 import { getUsableAccounts } from "@/lib/accounts";
 import { sortRulesByPriority } from "@/lib/allocationEngine";
 import { isAnnualBill, isBillPayable } from "@/lib/bills";
+import { FALLBACK_CURRENCY_PATTERNS } from "@/lib/emailParser";
+
+const SCRIPT_SUBJECT_TAG = "[Payday Router]";
 
 export interface GasGeneratorOptions {
   emailKeywords: string;
@@ -12,9 +15,9 @@ export interface GasGeneratorOptions {
  * Dynamically generates a syntactically valid Google Apps Script
  * synced with the user's configured bills, accounts, cutoffs, and allocation rules.
  *
- * computeAllocation_ and detectCutoffWave_ mirror calculateCutoffAllocation and
- * detectCurrentCutoff. gasGenerator.test.ts runs both and compares the results, so
- * change them together.
+ * computeAllocation_, detectCutoffWave_ and findPayoutCents_ mirror
+ * calculateCutoffAllocation, detectCurrentCutoff and parsePayoutFromEmail. The tests
+ * run both and compare the results, so change them together.
  */
 export function generateGoogleAppsScript(
   state: FinanceState,
@@ -59,17 +62,23 @@ export function generateGoogleAppsScript(
       mode: r.mode,
       amountCents: r.amountCents ?? 0,
       percentage: Math.min(100, Math.max(0, r.percentage ?? 0)),
+      staysPut: r.targetAccountId === state.paySchedule.payrollAccountId,
     }));
 
-  const gmailQuery = keywords
-    ? `is:unread (${keywords})`
-    : `is:unread ("You received" OR "Amount received")`;
+  // The script's own emails repeat the payout, so they would match again.
+  const gmailQuery = `is:unread (${
+    keywords || '"You received" OR "Amount received"'
+  }) -subject:"${SCRIPT_SUBJECT_TAG}"`;
 
   const configObj = {
     gmailSearchQuery: gmailQuery,
     recipientEmail: recipient,
     currencySymbol: state.settings.currencySymbol || "₱",
-    amountRegex: state.settings.emailRegexPattern,
+    subjectTag: SCRIPT_SUBJECT_TAG,
+    amountPatterns: [
+      state.settings.emailRegexPattern,
+      ...FALLBACK_CURRENCY_PATTERNS.map((pattern) => pattern.source),
+    ],
     cutoffs,
     accounts,
     bills,
@@ -95,7 +104,6 @@ function checkPayrollAndNotify() {
     return;
   }
 
-  var regex = new RegExp(FINANCE_CONFIG.amountRegex, "i");
   var recipient = FINANCE_CONFIG.recipientEmail || Session.getActiveUser().getEmail();
 
   for (var i = 0; i < threads.length; i++) {
@@ -103,14 +111,10 @@ function checkPayrollAndNotify() {
     for (var j = 0; j < messages.length; j++) {
       var msg = messages[j];
       if (!msg.isUnread()) continue;
+      if (msg.getSubject().indexOf(FINANCE_CONFIG.subjectTag) !== -1) continue;
 
-      var body = msg.getPlainBody() || "";
-      var match = body.match(regex);
-      if (!match) continue;
-
-      var rawNum = (match[1] || match[0]).replace(/[^0-9.]/g, "");
-      var payoutCents = Math.round(parseFloat(rawNum) * 100);
-      if (!isFinite(payoutCents) || payoutCents <= 0) continue;
+      var payoutCents = findPayoutCents_(msg.getPlainBody() || "");
+      if (!payoutCents) continue;
 
       var cutoff = detectCutoffWave_(msg.getDate());
       var plan = computeAllocation_(payoutCents, cutoff ? cutoff.id : "all");
@@ -118,7 +122,7 @@ function checkPayrollAndNotify() {
 
       MailApp.sendEmail({
         to: recipient,
-        subject: "[Payday Router] " + formatCurrency_(payoutCents) + " received — Transfer Plan",
+        subject: FINANCE_CONFIG.subjectTag + " " + formatCurrency_(payoutCents) + " received — Transfer Plan",
         body: summary
       });
 
@@ -126,6 +130,18 @@ function checkPayrollAndNotify() {
       Logger.log("Processed payroll email: " + msg.getSubject());
     }
   }
+}
+
+// The first pattern that finds an amount wins. Returns 0 when none does.
+function findPayoutCents_(body) {
+  for (var i = 0; i < FINANCE_CONFIG.amountPatterns.length; i++) {
+    var match = body.match(new RegExp(FINANCE_CONFIG.amountPatterns[i], "i"));
+    if (!match) continue;
+    var number = (match[1] || match[0]).replace(/[^0-9.]/g, "");
+    var cents = Math.round(parseFloat(number) * 100);
+    if (isFinite(cents) && cents > 0) return cents;
+  }
+  return 0;
 }
 
 // Closest cutoff by calendar distance, looking across month ends. Ties go to the earlier date.
@@ -187,7 +203,7 @@ function computeAllocation_(payoutCents, cutoffId) {
     var allocated = Math.min(requested, remaining);
     remaining -= allocated;
     if (r.mode === "bills_sum") billsFunded += allocated;
-    transfers.push({ name: r.targetAccountName, cents: allocated, mode: r.mode });
+    transfers.push({ name: r.targetAccountName, cents: allocated, mode: r.mode, staysPut: r.staysPut });
   });
 
   var share = Math.floor(remaining / Math.max(1, remainderRules.length));
@@ -196,7 +212,7 @@ function computeAllocation_(payoutCents, cutoffId) {
     var allocated = share + (oddCents > 0 ? 1 : 0);
     if (oddCents > 0) oddCents--;
     remaining -= allocated;
-    transfers.push({ name: r.targetAccountName, cents: allocated, mode: r.mode });
+    transfers.push({ name: r.targetAccountName, cents: allocated, mode: r.mode, staysPut: r.staysPut });
   });
 
   return {
@@ -217,7 +233,8 @@ function buildNotificationBody_(payoutCents, cutoff, plan, subject) {
   lines.push("=== RECOMMENDED TRANSFERS ===");
   for (var i = 0; i < plan.transfers.length; i++) {
     var t = plan.transfers[i];
-    lines.push("- " + t.name + ": " + formatCurrency_(t.cents) + " (" + t.mode + ")");
+    lines.push("- " + t.name + ": " + formatCurrency_(t.cents) +
+      (t.staysPut ? " (already there, your pay lands in it)" : " (" + t.mode + ")"));
   }
   if (plan.unallocatedCents > 0) {
     lines.push("- Unallocated (stays in Payroll Source): " + formatCurrency_(plan.unallocatedCents));

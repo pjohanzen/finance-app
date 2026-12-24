@@ -58,6 +58,9 @@ function isAmount(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0 && value <= MAX_AMOUNT_CENTS;
 }
 
+/** YYYY-MM, the cycle a monthly due date belongs to. */
+const monthOf = (iso: string | null | undefined) => iso?.slice(0, 7) ?? "";
+
 function findUsable(state: FinanceState, id: string | null | undefined) {
   return state.accounts.find((a) => a.id === id && !a.archived && !a.isGroup);
 }
@@ -89,6 +92,23 @@ function checkTransaction(
     }
   }
   return null;
+}
+
+/**
+ * Totals leave archived accounts out, so money moved into one would vanish. Names
+ * the account when a change would do that.
+ */
+function checkArchivedBalances(
+  before: Account[],
+  after: Account[]
+): string | null {
+  const stranded = after.find(
+    (a, i) =>
+      a.archived && a.balanceCents !== 0 && a.balanceCents !== before[i]?.balanceCents
+  );
+  return stranded
+    ? `${stranded.name} is archived, and this would move money back into it. Restore the account first.`
+    : null;
 }
 
 // ---------------------------------------------------------------- transactions
@@ -172,10 +192,13 @@ export function updateTransaction(
   }
 
   const reverted = applyTransactionToAccounts(state.accounts, existing, -1);
+  const accounts = applyTransactionToAccounts(reverted, updated, 1);
+  const stranded = checkArchivedBalances(state.accounts, accounts);
+  if (stranded) return refuse(stranded);
   return done(
     {
       ...state,
-      accounts: applyTransactionToAccounts(reverted, updated, 1),
+      accounts,
       transactions: state.transactions.map((t) => (t.id === id ? updated : t)),
     },
     updated
@@ -194,6 +217,8 @@ export function deleteTransactions(
     accounts = applyTransactionToAccounts(accounts, tx, -1);
     bills = applyTransactionToBills(bills, tx, -1);
   }
+  const stranded = checkArchivedBalances(state.accounts, accounts);
+  if (stranded) return refuse(stranded);
   return done(
     {
       ...state,
@@ -217,6 +242,8 @@ export function restoreTransactions(
     accounts = applyTransactionToAccounts(accounts, tx, 1);
     bills = applyTransactionToBills(bills, tx, 1);
   }
+  const stranded = checkArchivedBalances(state.accounts, accounts);
+  if (stranded) return refuse(stranded);
   const merged = [...missing, ...state.transactions]
     .map((tx, index) => ({ tx, index }))
     .sort(
@@ -696,8 +723,10 @@ export function updateBill(
   const existing = state.bills.find((b) => b.id === id);
   if (!existing) return refuse("That bill no longer exists.");
   const updated = tidyBill({ ...existing, ...patch });
-  const onlyToggles = Object.keys(patch).every((k) => k === "active");
-  const error = onlyToggles ? null : checkBill(state, updated);
+  const skipsCheck = Object.keys(patch).every(
+    (k) => k === "active" || k === "settledThrough"
+  );
+  const error = skipsCheck ? null : checkBill(state, updated);
   if (error) return refuse(error);
   return done(
     { ...state, bills: state.bills.map((b) => (b.id === id ? updated : b)) },
@@ -716,6 +745,29 @@ export function restoreBill(state: FinanceState, bill: Bill): StateResult<Bill> 
   const known = state.paySchedule.cutoffs.some((c) => c.id === bill.cutoffId);
   const restored = known ? bill : { ...bill, cutoffId: "" };
   return done({ ...state, bills: [...state.bills, restored] }, restored);
+}
+
+/** Moves past the earliest unpaid due date without a payment, for one settled elsewhere. */
+export function skipBillPeriod(
+  state: FinanceState,
+  id: string
+): StateResult<{ skipped: string; previous: string | undefined }> {
+  const bill = state.bills.find((b) => b.id === id);
+  if (!bill) return refuse("That bill no longer exists.");
+  const { nextDueDate } = getBillStatus(bill, {
+    transactions: state.transactions,
+    cutoffs: state.paySchedule.cutoffs,
+  });
+  if (!nextDueDate) return refuse("This bill has no due date to skip.");
+  return done(
+    {
+      ...state,
+      bills: state.bills.map((b) =>
+        b.id === id ? { ...b, settledThrough: nextDueDate } : b
+      ),
+    },
+    { skipped: nextDueDate, previous: bill.settledThrough }
+  );
 }
 
 /**
@@ -743,7 +795,8 @@ export function payBill(
     (run) =>
       run.status === "open" &&
       run.items.some(
-        (i) => i.key === itemKey && (i.billPeriod ?? null) === nextDueDate
+        // By month: the due day may have changed since the payday started.
+        (i) => i.key === itemKey && monthOf(i.billPeriod) === monthOf(nextDueDate)
       ) &&
       !getConfirmedItems(run, state.transactions).has(itemKey)
   );
@@ -759,7 +812,11 @@ export function payBill(
       billId: bill.id,
       billPeriod: nextDueDate,
       ...(waitingRun
-        ? { paydayRunId: waitingRun.id, paydayItemKey: itemKey }
+        ? {
+            paydayRunId: waitingRun.id,
+            paydayItemKey: itemKey,
+            paidSeparately: true,
+          }
         : {}),
     },
   ]);
@@ -846,8 +903,9 @@ export function startPaydayRun(
       transactions: state.transactions,
       cutoffs: state.paySchedule.cutoffs,
     });
-    // Paid early: the split still refills that money, but nothing is left to pay.
-    if (lastPaidPeriod && nextDueDate && nextDueDate >= coveredUntil) continue;
+    // Settled early: the split still refills that money, but nothing is left to pay.
+    const settled = lastPaidPeriod ?? bill.settledThrough;
+    if (settled && nextDueDate && nextDueDate >= coveredUntil) continue;
     items.push({
       key: `bill:${bill.id}`,
       kind: "bill",
@@ -903,43 +961,59 @@ export function confirmPaydayItems(
   if (run.items.some((i) => wanted.has(i.key) && i.kind === "transfer")) {
     wanted.add("income");
   }
-  const inputs = run.items
-    .filter((item) => wanted.has(item.key) && !confirmed.has(item.key))
-    .map((item): TransactionInput => {
-      const common = {
-        amountCents: item.amountCents,
-        date: run.payoutDate,
-        accountId: item.accountId,
-        cutoffId: run.cutoffId,
-        paydayRunId: run.id,
-        paydayItemKey: item.key,
-      };
-      if (item.kind === "income") {
-        return {
-          ...common,
-          type: "income",
-          category: "Payroll",
-          note: `${run.cutoffLabel} payout`,
-        };
-      }
-      if (item.kind === "transfer") {
-        return {
-          ...common,
-          type: "transfer",
-          toAccountId: item.toAccountId,
-          category: "Payday Routing",
-          note: item.detail,
-        };
-      }
+  const items = run.items.filter(
+    (item) => wanted.has(item.key) && !confirmed.has(item.key)
+  );
+  // Possible when a finished payday is reopened after its bill was paid elsewhere.
+  const alreadyPaid = items.find(
+    (item) =>
+      item.billPeriod &&
+      state.transactions.some(
+        (t) =>
+          t.type === "bill_paid" &&
+          t.billId === item.billId &&
+          monthOf(t.billPeriod ?? t.date) === monthOf(item.billPeriod)
+      )
+  );
+  if (alreadyPaid) {
+    return refuse(`${alreadyPaid.label} is already paid for this due date.`);
+  }
+  const inputs = items.map((item): TransactionInput => {
+    const common = {
+      amountCents: item.amountCents,
+      // A bill is often ticked days after payday, on the day it is really paid.
+      date: item.kind === "bill" ? todayISODate() : run.payoutDate,
+      accountId: item.accountId,
+      cutoffId: run.cutoffId,
+      paydayRunId: run.id,
+      paydayItemKey: item.key,
+    };
+    if (item.kind === "income") {
       return {
         ...common,
-        type: "bill_paid",
-        category: "Bill Payment",
-        note: item.label,
-        billId: item.billId,
-        billPeriod: item.billPeriod,
+        type: "income",
+        category: "Payroll",
+        note: `${run.cutoffLabel} payout`,
       };
-    });
+    }
+    if (item.kind === "transfer") {
+      return {
+        ...common,
+        type: "transfer",
+        toAccountId: item.toAccountId,
+        category: "Payday Routing",
+        note: item.detail,
+      };
+    }
+    return {
+      ...common,
+      type: "bill_paid",
+      category: "Bill Payment",
+      note: item.label,
+      billId: item.billId,
+      billPeriod: item.billPeriod,
+    };
+  });
   return addTransactions(state, inputs);
 }
 
@@ -981,19 +1055,49 @@ export function closePaydayRun(
   );
 }
 
-/** Removes a run and reverses everything it logged. */
+/** Puts a finished payday back on screen, so a missed item can still be ticked. */
+export function reopenPaydayRun(
+  state: FinanceState,
+  runId: string
+): StateResult<PaydayRun> {
+  const run = state.paydayRuns.find((r) => r.id === runId);
+  if (!run) return refuse("That payday run no longer exists.");
+  if (state.paydayRuns.some((r) => r.status === "open" && r.id !== runId)) {
+    return refuse("Finish the payday in progress first.");
+  }
+  const reopened: PaydayRun = { ...run, status: "open" };
+  return done(
+    {
+      ...state,
+      paydayRuns: state.paydayRuns.map((r) => (r.id === runId ? reopened : r)),
+    },
+    reopened
+  );
+}
+
+/** Removes a run and reverses what it logged. Bills paid from the Bills view stay paid. */
 export function discardPaydayRun(
   state: FinanceState,
   runId: string
 ): StateResult<Transaction[]> {
   const result = deleteTransactions(
     state,
-    state.transactions.filter((t) => t.paydayRunId === runId).map((t) => t.id)
+    state.transactions
+      .filter((t) => t.paydayRunId === runId && !t.paidSeparately)
+      .map((t) => t.id)
   );
   if (!result.ok) return result;
   return done(
     {
       ...result.state,
+      transactions: result.state.transactions.map((t) => {
+        if (t.paydayRunId !== runId) return t;
+        const unlinked = { ...t };
+        delete unlinked.paydayRunId;
+        delete unlinked.paydayItemKey;
+        delete unlinked.paidSeparately;
+        return unlinked;
+      }),
       paydayRuns: result.state.paydayRuns.filter((r) => r.id !== runId),
     },
     result.value
@@ -1273,7 +1377,13 @@ export function undoReceivedInflow(
 ): StateResult<PendingInflow> {
   const inflow = state.pendingInflows.find((i) => i.id === id);
   if (!inflow) return refuse("That inflow no longer exists.");
-  const result = deleteTransactions(state, inflow.transactionIds ?? []);
+  // Reopening it with its income still logged would count the money twice.
+  if (!inflow.transactionIds?.length) {
+    return refuse(
+      "The income logged for this inflow could not be found. Correct it in the Ledger instead."
+    );
+  }
+  const result = deleteTransactions(state, inflow.transactionIds);
   if (!result.ok) return result;
   const waiting: PendingInflow = {
     id: inflow.id,

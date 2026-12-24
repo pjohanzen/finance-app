@@ -17,6 +17,7 @@ export interface PurchaseEvaluation {
   shortfallFromDailyCents: number;
   shortfallBeyondSpendableCents: number;
   currentDailyPaceCents: number;
+  /** 0 when there are no pay dates, because there is no pace to compare with. */
   newDailyPaceCents: number;
   minDailyPaceCents: number;
   verdict: PurchaseVerdict;
@@ -97,7 +98,7 @@ export function evaluatePurchase(params: {
   );
   const newDailyPaceCents = dailyPace.hasSchedule
     ? Math.floor(remainingDailyCents / effectiveDays)
-    : remainingDailyCents;
+    : 0;
 
   if (
     minDailyPaceCents > 0 &&

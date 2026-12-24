@@ -5,7 +5,9 @@ import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { getOutflowRisk } from "@/lib/accounts";
+import { getBillStatus } from "@/lib/bills";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
+import { parseISODate } from "@/lib/dates";
 import { Bill } from "@/types/finance";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
@@ -34,9 +36,17 @@ export function PayBillSheet({
 }
 
 function PayBillForm({ bill, onClose }: { bill: Bill; onClose: () => void }) {
-  const { today, usableAccounts, payBill, deleteTransactions } = useFinance();
+  const {
+    state,
+    today,
+    usableAccounts,
+    payBill,
+    skipBillPeriod,
+    updateBill,
+    deleteTransactions,
+  } = useFinance();
   const { showToast } = useUndoToast();
-  const { money } = useFormat();
+  const { money, date: formatDate } = useFormat();
   const [amount, setAmount] = useState(centsToInputValue(bill.amountCents));
   const [date, setDate] = useState(today);
   const [accountId, setAccountId] = useState(
@@ -54,6 +64,11 @@ function PayBillForm({ bill, onClose }: { bill: Bill; onClose: () => void }) {
     );
   }
 
+  const { nextDueDate } = getBillStatus(bill, {
+    transactions: state.transactions,
+    cutoffs: state.paySchedule.cutoffs,
+    today: parseISODate(today) ?? undefined,
+  });
   const amountCents = parseAmountToCents(amount) ?? 0;
   const account = usableAccounts.find((a) => a.id === accountId);
   const risk = account ? getOutflowRisk(account, amountCents) : "none";
@@ -72,8 +87,34 @@ function PayBillForm({ bill, onClose }: { bill: Bill; onClose: () => void }) {
     onClose();
   };
 
+  const handleSkip = () => {
+    const result = skipBillPeriod(bill.id);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    const { skipped, previous } = result.value;
+    showToast({
+      message: `Skipped ${bill.name} for ${formatDate(skipped)}`,
+      onUndo: () => updateBill(bill.id, { settledThrough: previous }),
+    });
+    onClose();
+  };
+
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      {nextDueDate && (
+        <p className="text-sm text-[var(--apple-text-secondary)]">
+          For {formatDate(nextDueDate)}. Already settled elsewhere?{" "}
+          <button
+            type="button"
+            onClick={handleSkip}
+            className="font-medium text-[var(--apple-blue-text)]"
+          >
+            Skip this due date
+          </button>
+        </p>
+      )}
       <AccountField
         label="From"
         value={accountId}

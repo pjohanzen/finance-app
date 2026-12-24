@@ -5,8 +5,8 @@ import { UndoToastProvider } from "@/context/UndoToastContext";
 import { MotionProvider } from "@/components/ui/MotionProvider";
 import { STORAGE_KEY } from "@/lib/storage";
 
+// No title here: each page sets its own, and a second one would compete with it.
 export const metadata: Metadata = {
-  title: "Payday Router",
   description:
     "Track your accounts, split each payday, and keep bills and savings on course. Your data stays in your browser.",
 };

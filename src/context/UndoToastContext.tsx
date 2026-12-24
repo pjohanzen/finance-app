@@ -12,14 +12,21 @@ import { UndoToast } from "@/components/ui/UndoToast";
 
 export interface UndoToastOptions {
   message: string;
-  onUndo?: () => void;
+  /** When it returns a refused operation, the toast shows why. */
+  onUndo?: () => unknown;
   durationMs?: number;
 }
 
 interface ToastState {
   id: number;
   message: string;
-  onUndo?: () => void;
+  onUndo?: () => unknown;
+}
+
+function getRefusal(result: unknown): string | null {
+  if (typeof result !== "object" || result === null) return null;
+  const { ok, error } = result as { ok?: unknown; error?: unknown };
+  return ok === false && typeof error === "string" ? error : null;
 }
 
 interface UndoToastContextValue {
@@ -61,11 +68,10 @@ export function UndoToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleUndo = useCallback(() => {
-    if (toast?.onUndo) {
-      toast.onUndo();
-    }
+    const refusal = getRefusal(toast?.onUndo?.());
     dismissToast();
-  }, [toast, dismissToast]);
+    if (refusal) showToast({ message: refusal, durationMs: 8000 });
+  }, [toast, dismissToast, showToast]);
 
   return (
     <UndoToastContext.Provider value={{ showToast, dismissToast }}>

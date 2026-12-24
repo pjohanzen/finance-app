@@ -32,7 +32,7 @@ test("explains how to turn it on when it is off", async ({ page }) => {
   await openView(page, "dashboard");
   const drawer = await openAssistant(page);
   await expect(drawer.getByText(/Set ASSISTANT_ACCESS_CODE on the server/)).toBeVisible();
-  await expect(drawer.getByLabel("Message")).toBeDisabled();
+  await expect(drawer.getByRole("textbox", { name: "Message" })).toBeDisabled();
 });
 
 test("nothing changes until confirmed, and one Undo reverses everything", async ({ page }) => {
@@ -51,7 +51,7 @@ test("nothing changes until confirmed, and one Undo reverses everything", async 
   await seed(page, state);
   await openView(page, "dashboard");
   const drawer = await openAssistant(page);
-  await drawer.getByLabel("Message").fill("Lunch 250, and move 1000 to daily");
+  await drawer.getByRole("textbox", { name: "Message" }).fill("Lunch 250, and move 1000 to daily");
   await drawer.getByRole("button", { name: "Send message" }).click();
   await expect(drawer.getByText("Two entries to confirm.")).toBeVisible();
   expect((await savedState(page)).transactions).toHaveLength(0);
@@ -79,13 +79,13 @@ test.describe("access code", () => {
     const drawer = await openAssistant(page);
     await drawer.getByLabel("Access code").fill("wrong");
     await drawer.getByRole("button", { name: "Unlock Assistant" }).click();
-    await drawer.getByLabel("Message").fill("Hello");
+    await drawer.getByRole("textbox", { name: "Message" }).fill("Hello");
     await drawer.getByRole("button", { name: "Send message" }).click();
     await expect(drawer.getByText("That access code is not right.")).toBeVisible();
 
     await drawer.getByLabel("Access code").fill("right");
     await drawer.getByRole("button", { name: "Unlock Assistant" }).click();
-    await expect(drawer.getByLabel("Message")).toHaveValue("Hello");
+    await expect(drawer.getByRole("textbox", { name: "Message" })).toHaveValue("Hello");
     await drawer.getByRole("button", { name: "Send message" }).click();
     await expect(drawer.getByText("Welcome in.")).toBeVisible();
     expect(JSON.stringify(await savedState(page))).not.toContain('"right"');

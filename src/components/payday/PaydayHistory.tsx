@@ -4,16 +4,18 @@ import React from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
 import { getConfirmedItems } from "@/lib/stateOps";
+import { Button } from "@/components/ui/Button";
 import { GroupedList, GroupedRow } from "@/components/ui/GroupedList";
 import { Money } from "@/components/ui/Money";
 
 const SHOWN = 6;
 
 export function PaydayHistory() {
-  const { state } = useFinance();
+  const { state, reopenPaydayRun } = useFinance();
   const { date } = useFormat();
   const closed = state.paydayRuns.filter((r) => r.status === "closed");
   if (closed.length === 0) return null;
+  const canReopen = !state.paydayRuns.some((r) => r.status === "open");
 
   return (
     <GroupedList title="Past paydays">
@@ -29,7 +31,22 @@ export function PaydayHistory() {
                 {date(run.payoutDate)} · {done} of {run.items.length} done
               </div>
             </div>
-            <Money cents={run.payoutCents} size="sm" />
+            <div className="flex shrink-0 items-center gap-2">
+              <Money cents={run.payoutCents} size="sm" />
+              {canReopen && (
+                <Button
+                  size="sm"
+                  variant="plain"
+                  aria-label={`Reopen ${run.cutoffLabel}, ${date(run.payoutDate)}`}
+                  onClick={() => {
+                    reopenPaydayRun(run.id);
+                    window.scrollTo({ top: 0 });
+                  }}
+                >
+                  Reopen
+                </Button>
+              )}
+            </div>
           </GroupedRow>
         );
       })}

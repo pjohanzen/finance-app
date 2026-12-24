@@ -18,7 +18,6 @@ export default function GlobalError({
   return (
     <html lang="en" className="dark">
       <body className="bg-[var(--apple-canvas)] text-[var(--apple-text)]">
-        <title>Payday Router</title>
         <CrashScreen reset={reset} />
       </body>
     </html>

@@ -56,14 +56,16 @@ export function DataSafetyBanners() {
                 Download It
               </Button>
               <Button size="sm" variant="plain" onClick={dismissRecovery}>
-                Dismiss
+                {recovery.stored ? "Dismiss" : "Start Empty"}
               </Button>
             </span>
           }
         >
-          Your saved data could not be read, so this workspace is empty. The
-          original is kept, and you can also get it later in Settings. Reason:{" "}
-          {recovery.reason}
+          Your saved data could not be read, so this workspace is empty.{" "}
+          {recovery.stored
+            ? "The original is kept, and you can also get it later in Settings."
+            : "Storage is full, so there is no second copy. Download it now: Start Empty replaces it, and until then nothing here is saved."}{" "}
+          Reason: {recovery.reason}
         </InlineAlert>
       )}
     </div>

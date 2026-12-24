@@ -7,6 +7,7 @@ import {
   AppSettings,
   Bill,
   createEmptyState,
+  DEFAULT_EMAIL_REGEX,
   FinanceState,
   PayCutoff,
   PaydayRun,
@@ -17,7 +18,7 @@ import {
   Transaction,
   TransactionType,
 } from "@/types/finance";
-import { LEGACY_MODE_PRIORITY } from "@/lib/allocationEngine";
+import { LEGACY_MODE_PRIORITY, sortRulesByPriority } from "@/lib/allocationEngine";
 import { isValidISODate, toISODate } from "@/lib/dates";
 import { getTransactionEffects } from "@/lib/ledger";
 
@@ -32,41 +33,56 @@ export const UNREADABLE_KEY = "payday_finance_router_unreadable";
 
 export interface LoadResult {
   state: FinanceState;
-  /** Set when saved data existed but could not be read. */
-  recovery: { rawText: string; reason: string } | null;
+  /** True when `state` differs from what is stored, such as after an upgrade. */
+  needsSave: boolean;
+  /**
+   * Set when saved data existed but could not be read. While `stored` is false the
+   * original exists only under STORAGE_KEY, so nothing may be saved over it.
+   */
+  recovery: { rawText: string; reason: string; stored: boolean } | null;
+}
+
+/** Best effort: storage may be blocked or full. */
+function tryStore(key: string, value: string): boolean {
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The saved text as it is right now, to notice a change made by another tab. */
+export function readSavedText(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function loadStateFromStorage(): LoadResult {
-  if (typeof window === "undefined") {
-    return { state: createEmptyState(), recovery: null };
-  }
-  let raw: string | null = null;
+  const empty = { state: createEmptyState(), needsSave: false, recovery: null };
+  if (typeof window === "undefined") return empty;
+  const raw = readSavedText();
+  if (!raw) return empty;
   try {
-    raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { state: createEmptyState(), recovery: null };
     const parsed: unknown = JSON.parse(raw);
     const state = validateAndMigrateState(parsed);
-    if ((parsed as { schemaVersion?: number }).schemaVersion !== SCHEMA_VERSION) {
-      window.localStorage.setItem(PRE_MIGRATION_KEY, raw);
-    }
-    return { state, recovery: null };
+    const upgraded =
+      (parsed as { schemaVersion?: number }).schemaVersion !== SCHEMA_VERSION;
+    // The upgrade kept every record, so a full storage must not block it.
+    if (upgraded) tryStore(PRE_MIGRATION_KEY, raw);
+    return { state, needsSave: upgraded, recovery: null };
   } catch (err) {
-    // The next save would overwrite the original, so set it aside first.
-    if (raw) {
-      try {
-        window.localStorage.setItem(UNREADABLE_KEY, raw);
-      } catch {
-        // Storage is blocked or full. The raw text is still returned below.
-      }
-    }
     return {
       state: createEmptyState(),
-      recovery: raw
-        ? {
-            rawText: raw,
-            reason: err instanceof Error ? err.message : "Unreadable data.",
-          }
-        : null,
+      needsSave: true,
+      recovery: {
+        rawText: raw,
+        reason: err instanceof Error ? err.message : "Unreadable data.",
+        stored: tryStore(UNREADABLE_KEY, raw),
+      },
     };
   }
 }
@@ -74,12 +90,7 @@ export function loadStateFromStorage(): LoadResult {
 /** Returns false when the browser refused the write (quota or blocked storage). */
 export function saveStateToStorage(state: FinanceState): boolean {
   if (typeof window === "undefined") return false;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return true;
-  } catch {
-    return false;
-  }
+  return tryStore(STORAGE_KEY, JSON.stringify(state));
 }
 
 export function clearStateStorage(): void {
@@ -179,17 +190,25 @@ const TYPES: TransactionType[] = [
   "adjustment",
 ];
 
-function readTransaction(raw: Raw, where: string, now: string): Transaction {
+/** The default payout pattern before it learned to read amounts without commas. */
+const FAULTY_EMAIL_REGEX = DEFAULT_EMAIL_REGEX.replace("{3})+", "{3})*");
+
+function readTransaction(
+  raw: Raw,
+  where: string,
+  now: string,
+  isLegacy: boolean
+): Transaction {
   const type = oneOf(raw.type, TYPES, `${where}.type`);
   const amountCents =
     type === "adjustment"
       ? cents(raw.amountCents, `${where}.amountCents`)
       : positiveCents(raw.amountCents, `${where}.amountCents`);
-  // Schema v1 let an edit blank out the date. The logging time still has it.
+  // Schema v1 did not check dates. The logging time stands in for a broken one.
   const loggedAt = new Date(optionalText(raw.createdAt) ?? "");
   const date = isValidISODate(raw.date)
     ? raw.date
-    : !raw.date && !Number.isNaN(loggedAt.getTime())
+    : (isLegacy || !raw.date) && !Number.isNaN(loggedAt.getTime())
       ? toISODate(loggedAt)
       : fail(`${where}.date`, "is not a valid date");
   const toAccountId = optionalText(raw.toAccountId);
@@ -218,6 +237,7 @@ function readTransaction(raw: Raw, where: string, now: string): Transaction {
       ? {
           paydayRunId: String(raw.paydayRunId),
           paydayItemKey: String(raw.paydayItemKey),
+          ...(raw.paidSeparately === true ? { paidSeparately: true } : {}),
         }
       : {}),
     createdAt: optionalText(raw.createdAt) ?? now,
@@ -275,9 +295,10 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
     );
   }
   const now = new Date().toISOString();
+  const isLegacy = obj.schemaVersion < SCHEMA_VERSION;
 
   const transactions = list(obj.transactions, "transactions").map((t, i) =>
-    readTransaction(t, `transactions[${i}]`, now)
+    readTransaction(t, `transactions[${i}]`, now, isLegacy)
   );
   uniqueIds(transactions, "transactions");
 
@@ -318,10 +339,17 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
   });
   uniqueIds(accounts, "accounts");
   const accountIds = new Set(accounts.map((a) => a.id));
+  const parentOf = new Map(accounts.map((a) => [a.id, a.parentId]));
   for (const account of accounts) {
-    if (account.parentId && !accountIds.has(account.parentId)) {
-      account.parentId = null;
+    // Banks hold stashes, one level deep. Schema v1 allowed more, which hid them.
+    const seen = new Set([account.id]);
+    let parent = account.parentId ?? null;
+    while (parent && parentOf.get(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      parent = parentOf.get(parent) ?? null;
     }
+    account.parentId =
+      parent && accountIds.has(parent) && !seen.has(parent) ? parent : null;
   }
 
   const rawSchedule = (obj.paySchedule ?? {}) as Raw;
@@ -371,6 +399,12 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
     .filter((r) => accountIds.has(r.targetAccountId))
     .filter((r) => r.cutoffId === "all" || cutoffIds.has(r.cutoffId));
   uniqueIds(allocationRules, "allocationRules");
+  if (isLegacy) {
+    // Legacy rules of one type share a priority. Give each its own place.
+    sortRulesByPriority(allocationRules).forEach((rule, i) => {
+      allocationRules.find((r) => r.id === rule.id)!.priority = i + 1;
+    });
+  }
 
   const bills = list(obj.bills, "bills").map((b, i): Bill => {
     const where = `bills[${i}]`;
@@ -391,6 +425,9 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
         : null,
       active: b.active !== false,
       ...(b.notes ? { notes: String(b.notes) } : {}),
+      ...(isValidISODate(b.settledThrough)
+        ? { settledThrough: b.settledThrough }
+        : {}),
       createdAt: optionalText(b.createdAt) ?? now,
     };
   });
@@ -420,7 +457,16 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
   const pendingInflows = list(obj.pendingInflows, "pendingInflows").map(
     (p, i): PendingInflow => {
       const where = `pendingInflows[${i}]`;
-      const transactionIds = stringList(p.transactionIds);
+      // Schema v1 stamped an inflow and the income it logged with the same instant.
+      const legacyIds =
+        p.status === "RECEIVED" && p.receivedAt
+          ? transactions
+              .filter((t) => t.type === "income" && t.createdAt === p.receivedAt)
+              .map((t) => t.id)
+          : [];
+      const transactionIds =
+        stringList(p.transactionIds) ??
+        (legacyIds.length > 0 ? legacyIds : undefined);
       return {
         id: text(p.id, `${where}.id`),
         source: text(p.source, `${where}.source`),
@@ -494,7 +540,10 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
           ? cents(s.minDailyPaceCents, "settings.minDailyPaceCents")
           : 0
       ),
-      emailRegexPattern: str("emailRegexPattern"),
+      emailRegexPattern:
+        s.emailRegexPattern === FAULTY_EMAIL_REGEX
+          ? DEFAULT_EMAIL_REGEX
+          : str("emailRegexPattern"),
       theme: s.theme === "light" ? "light" : "dark",
       gasEmailKeywords: str("gasEmailKeywords", true),
       gasRecipientEmail: str("gasRecipientEmail", true),

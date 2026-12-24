@@ -48,9 +48,15 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  // Another website can only send JSON here after a preflight, which fails.
-  if (!request.headers.get("content-type")?.includes("application/json")) {
+  // Another website can only send JSON here after a preflight, which fails. The
+  // exact type matters: "text/plain; x=application/json" needs no preflight.
+  const contentType = request.headers.get("content-type")?.split(";")[0];
+  if (contentType?.trim().toLowerCase() !== "application/json") {
     return refuse(415, "INVALID_REQUEST", "Send JSON.");
+  }
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin") {
+    return refuse(403, "INVALID_REQUEST", "Open the assistant in the app.");
   }
   if (assistantAccess() === "locked") return locked();
 

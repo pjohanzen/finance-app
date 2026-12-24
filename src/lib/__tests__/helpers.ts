@@ -1,4 +1,5 @@
 import { Account, createEmptyState, FinanceState } from "@/types/finance";
+import { getCashSummary } from "@/lib/accounts";
 import { addAccounts, StateResult } from "@/lib/stateOps";
 import { applyStarterTemplate, StarterInput } from "@/lib/starterTemplate";
 
@@ -62,4 +63,8 @@ export function twoAccountState(a = 100_000, b = 50_000) {
     ])
   );
   return { state, alpha: value[0].id, beta: value[1].id };
+}
+
+export function getActiveCash(state: FinanceState): number {
+  return getCashSummary(state.accounts).activeCents;
 }

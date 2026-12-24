@@ -23,6 +23,7 @@ export function CrashScreen({ reset }: { reset: () => void }) {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center px-6 text-center">
+      <title>Something went wrong · Payday Router</title>
       <h1 className="text-2xl font-semibold tracking-[-0.025em]">
         This page stopped working
       </h1>

@@ -147,6 +147,8 @@ export interface Bill {
   remainingMonths?: number | null;
   active: boolean;
   notes?: string;
+  /** Due dates up to this one (YYYY-MM-DD) were skipped, not paid. */
+  settledThrough?: string;
   createdAt?: string;
 }
 
@@ -179,6 +181,8 @@ export interface Transaction {
   installmentDecremented?: boolean;
   paydayRunId?: string | null;
   paydayItemKey?: string | null;
+  /** Paid from the Bills view while a payday was open. Discarding the payday keeps it. */
+  paidSeparately?: boolean;
   createdAt: string;
 }
 
@@ -297,7 +301,7 @@ export interface FinanceState {
 }
 
 export const DEFAULT_EMAIL_REGEX =
-  "(?:you received|amount received|credited|deposit(?:ed)?|payout(?: of)?|paid(?: you)?)[^0-9]{0,24}([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)";
+  "(?:you received|amount received|credited|deposit(?:ed)?|payout(?: of)?|paid(?: you)?)[^0-9]{0,24}([0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)";
 
 export function createEmptyState(): FinanceState {
   return {

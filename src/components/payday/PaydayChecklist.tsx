@@ -45,6 +45,7 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
     confirmPaydayItems,
     unconfirmPaydayItems,
     closePaydayRun,
+    reopenPaydayRun,
     discardPaydayRun,
   } = useFinance();
   const { showToast } = useUndoToast();
@@ -54,6 +55,10 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
 
   const confirmed = getConfirmedItems(run, state.transactions);
   const doneCount = run.items.filter((i) => confirmed.has(i.key)).length;
+  const openCount = run.items.length - doneCount;
+  const loggedCount = [...confirmed.values()].filter(
+    (t) => !t.paidSeparately
+  ).length;
   const openTransfers = run.items.filter(
     (i) => i.kind !== "bill" && !confirmed.has(i.key)
   );
@@ -93,6 +98,22 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
     });
   };
 
+  const finish = () => {
+    closePaydayRun(run.id);
+    showToast({
+      message:
+        openCount === 0
+          ? "Payday finished"
+          : `Payday finished with ${openCount} ${openCount === 1 ? "item" : "items"} not done`,
+      onUndo: () => reopenPaydayRun(run.id),
+    });
+  };
+
+  const discard = () => {
+    const result = discardPaydayRun(run.id);
+    if (!result.ok) setError(result.error);
+  };
+
   return (
     <div className="space-y-6">
       <section className="rounded-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] p-5">
@@ -113,7 +134,7 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
           <Button
             variant={openTransfers.length === 0 ? "primary" : "secondary"}
             size="sm"
-            onClick={() => closePaydayRun(run.id)}
+            onClick={finish}
           >
             Finish Payday
           </Button>
@@ -245,8 +266,9 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
         {confirmingDiscard ? (
           <>
             <p className="mr-auto text-xs text-[var(--apple-text-secondary)]">
-              This removes the {doneCount === 1 ? "entry" : `${doneCount} entries`}{" "}
-              it logged and restores your balances.
+              This removes the{" "}
+              {loggedCount === 1 ? "entry" : `${loggedCount} entries`} it logged
+              and restores your balances.
             </p>
             <Button
               variant="plain"
@@ -258,7 +280,7 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
             <Button
               variant="danger"
               size="sm"
-              onClick={() => discardPaydayRun(run.id)}
+              onClick={discard}
             >
               Discard Payday
             </Button>
@@ -268,9 +290,7 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
             variant="plain"
             size="sm"
             onClick={() =>
-              doneCount === 0
-                ? discardPaydayRun(run.id)
-                : setConfirmingDiscard(true)
+              loggedCount === 0 ? discard() : setConfirmingDiscard(true)
             }
           >
             Discard Payday

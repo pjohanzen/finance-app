@@ -64,8 +64,8 @@ export interface BillStatus {
 const DUE_SOON_DAYS = { monthly: 3, annual: 30 } as const;
 
 /**
- * Finds the earliest unpaid due date, looking back one cycle so a missed bill
- * stays visible, but never to before the bill was added.
+ * Finds the earliest due date that was neither paid nor skipped, back to when the
+ * bill was added, so a missed month never drops out of sight.
  */
 export function getBillStatus(
   bill: Bill,
@@ -116,9 +116,17 @@ export function getBillStatus(
       ? startOfDay(createdAt)
       : today;
 
-  for (let offset = -1; offset <= 24; offset += 1) {
+  const isSkipped = (due: Date) =>
+    Boolean(bill.settledThrough) &&
+    cycleOf(toISODate(due)) <= cycleOf(bill.settledThrough!);
+
+  const yearsTracked = today.getFullYear() - trackedFrom.getFullYear();
+  const cyclesTracked = annual
+    ? yearsTracked
+    : yearsTracked * 12 + today.getMonth() - trackedFrom.getMonth();
+  for (let offset = -Math.max(0, cyclesTracked); offset <= 24; offset += 1) {
     const due = occurrence(offset);
-    if (due < trackedFrom || isPaid(due)) continue;
+    if (due < trackedFrom || isPaid(due) || isSkipped(due)) continue;
     const daysUntilDue = diffDays(today, due);
     const soon = annual ? DUE_SOON_DAYS.annual : DUE_SOON_DAYS.monthly;
     return {

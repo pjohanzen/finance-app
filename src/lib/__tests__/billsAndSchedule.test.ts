@@ -67,13 +67,17 @@ describe("bill due status", () => {
     const paidJan = [payment("2026-01-31")];
     expect(status(b, new Date(2026, 1, 10), paidJan).nextDueDate).toBe("2026-02-28");
     expect(
-      status(b, new Date(2028, 1, 10), [payment("2028-01-31")]).nextDueDate
+      status(
+        bill({ dueDay: 31, createdAt: "2028-01-01T00:00:00" }),
+        new Date(2028, 1, 10),
+        [payment("2028-01-31")]
+      ).nextDueDate
     ).toBe("2028-02-29");
   });
 
   it("moves from upcoming to due soon to overdue, then to next month once paid", () => {
     const b = bill({ dueDay: 15 });
-    const paidFeb = [payment("2026-02-15")];
+    const paidFeb = [payment("2026-01-15"), payment("2026-02-15")];
     expect(status(b, new Date(2026, 2, 1), paidFeb).state).toBe("upcoming");
     expect(status(b, new Date(2026, 2, 12), paidFeb).state).toBe("due_soon");
     expect(status(b, new Date(2026, 2, 16), paidFeb)).toMatchObject({
@@ -103,7 +107,7 @@ describe("bill due status", () => {
   });
 
   it("stays paid when the due day is edited afterwards", () => {
-    const b = bill({ dueDay: 20 });
+    const b = bill({ dueDay: 20, createdAt: "2026-02-01T00:00:00" });
     expect(
       status(b, new Date(2026, 2, 10), [
         payment("2026-02-15"),

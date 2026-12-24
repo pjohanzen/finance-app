@@ -96,12 +96,11 @@ export default function HomePage() {
 
   // A new view starts at its top, with keyboard and screen reader focus on its title.
   useEffect(() => {
-    document.title = `${activeNav.label} · Payday Router`;
     if (shownView.current === activeId) return;
     shownView.current = activeId;
     window.scrollTo(0, 0);
     headingRef.current?.focus({ preventScroll: true });
-  }, [activeId, activeNav.label]);
+  }, [activeId]);
 
   // Ask the browser not to clear this site's storage once there is data to lose.
   const hasData = state.accounts.length > 0;
@@ -133,6 +132,7 @@ export default function HomePage() {
 
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
+      <title>{`${activeNav.label} · Payday Router`}</title>
       <a
         href="#content"
         onClick={(e) => {

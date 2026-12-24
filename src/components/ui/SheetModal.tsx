@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
 import { IconButton } from "@/components/ui/Button";
@@ -29,6 +29,15 @@ export function useDialogBehavior(
   onClose: () => void,
   ref: React.RefObject<HTMLElement | null>
 ) {
+  // Noted while rendering: by the time an effect runs, a field with autoFocus has
+  // taken focus, and closing would try to return it to that field.
+  const [opener, setOpener] = useState<Element | null>(null);
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setOpener(document.activeElement);
+  }
+
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -36,7 +45,6 @@ export function useDialogBehavior(
 
   useEffect(() => {
     if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     // A field with autoFocus has already taken focus by now. Leave it there.
@@ -68,9 +76,9 @@ export function useDialogBehavior(
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus?.();
+      if (opener instanceof HTMLElement) opener.focus();
     };
-  }, [open, ref]);
+  }, [open, opener, ref]);
 }
 
 export function SheetModal({
@@ -104,7 +112,8 @@ export function SheetModal({
             tabIndex={-1}
             initial={{ opacity: 0, y: 36, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 24, scale: 0.98 }}
+            // A second click while it closes must not submit the form again.
+            exit={{ opacity: 0, y: 24, scale: 0.98, pointerEvents: "none" }}
             transition={APPLE_SPRING}
             role="dialog"
             aria-modal="true"

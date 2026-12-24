@@ -8,7 +8,8 @@ export interface EmailParseResult {
   error?: string;
 }
 
-const FALLBACK_CURRENCY_PATTERNS = [
+/** Tried in order when the configured pattern finds nothing. The script uses them too. */
+export const FALLBACK_CURRENCY_PATTERNS = [
   /(?:PHP|USD|EUR|GBP|SGD|AUD|CAD|JPY|₱|\$|€|£)\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/i,
   /([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+\.[0-9]{2})\s*(?:PHP|USD|EUR|GBP|SGD|AUD|CAD|JPY)/i,
 ];

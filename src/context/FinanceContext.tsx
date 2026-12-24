@@ -20,6 +20,7 @@ import {
   clearStateStorage,
   loadStateFromStorage,
   LoadResult,
+  readSavedText,
   saveStateToStorage,
   STORAGE_KEY,
   validateAndMigrateState,
@@ -96,11 +97,13 @@ function bindOperations(
     deleteBill: bind(ops.deleteBill),
     restoreBill: bind(ops.restoreBill),
     payBill: bind(ops.payBill),
+    skipBillPeriod: bind(ops.skipBillPeriod),
 
     startPaydayRun: bind(ops.startPaydayRun),
     confirmPaydayItems: bind(ops.confirmPaydayItems),
     unconfirmPaydayItems: bind(ops.unconfirmPaydayItems),
     closePaydayRun: bind(ops.closePaydayRun),
+    reopenPaydayRun: bind(ops.reopenPaydayRun),
     discardPaydayRun: bind(ops.discardPaydayRun),
 
     addPlannedPurchase: bind(ops.addPlannedPurchase),
@@ -179,26 +182,55 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setState(next);
   }, []);
 
+  // What storage holds, as text and as the state read from it or written to it.
+  const storedTextRef = useRef<string | null>(null);
+  const storedStateRef = useRef<FinanceState | null>(null);
+
   useEffect(() => {
-    const loaded = loadStateFromStorage();
+    const load = () => {
+      storedTextRef.current = readSavedText();
+      const loaded = loadStateFromStorage();
+      if (!loaded.needsSave) storedStateRef.current = loaded.state;
+      return loaded;
+    };
+    const loaded = load();
     replaceState(loaded.state);
     setRecovery(loaded.recovery);
     setHydrated(true);
 
-    // Another tab saved: take its version so this tab cannot overwrite it.
+    // Another tab saved: take its version so this tab cannot overwrite it. A tab
+    // that was asleep gets no event, so it also checks when it comes back.
+    const sync = () => {
+      if (document.visibilityState === "hidden") return;
+      if (readSavedText() === storedTextRef.current) return;
+      const fresh = load();
+      if (!fresh.recovery) replaceState(fresh.state);
+    };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY || e.key === null) {
-        const fresh = loadStateFromStorage();
-        if (!fresh.recovery) replaceState(fresh.state);
-      }
+      if (e.key === STORAGE_KEY || e.key === null) sync();
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener("pageshow", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [replaceState]);
 
+  // Saving what was just loaded could undo a newer save by another tab. Saving over
+  // unreadable data that has no copy yet would destroy it.
+  const holdsOnlyCopy = recovery !== null && !recovery.stored;
   useEffect(() => {
-    if (hydrated) setSaveFailed(!saveStateToStorage(state));
-  }, [state, hydrated]);
+    if (!hydrated || holdsOnlyCopy || state === storedStateRef.current) return;
+    const saved = saveStateToStorage(state);
+    if (saved) {
+      storedStateRef.current = state;
+      storedTextRef.current = readSavedText();
+    }
+    setSaveFailed(!saved);
+  }, [state, hydrated, holdsOnlyCopy]);
 
   useEffect(() => {
     if (!hydrated) return;
