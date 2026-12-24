@@ -9,7 +9,9 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "e2e": "next build && playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run e2e"
   },
   "dependencies": {
     "@google/genai": "^3.11.0",
