@@ -1,5 +1,6 @@
 import { Page } from "@playwright/test";
-import { expect, filledState, openView, savedState, seed, test, undo } from "./fixtures";
+import { STORAGE_KEY } from "@/lib/storage";
+import { accountWith, expect, filledState, openView, savedState, seed, test, undo } from "./fixtures";
 
 async function openAssistant(page: Page) {
   await page.getByRole("button", { name: /^(Open assistant|Assistant)$/ }).first().click();
@@ -64,6 +65,45 @@ test("nothing changes until confirmed, and one Undo reverses everything", async 
 
   await undo(page);
   await expect.poll(async () => (await savedState(page)).accounts).toEqual(state.accounts);
+});
+
+test("a refused Undo says why and does not offer to log the entry again", async ({ page }) => {
+  const state = filledState();
+  const daily = accountWith(state, "daily_expense");
+  await mockAssistant(page, "open", () => ({
+    json: {
+      reply: "One entry.",
+      proposedActions: [
+        { id: "a1", type: "LOG_EXPENSE", amountCents: 640_000, accountId: daily.id, accountName: daily.name, category: "Food", note: "Party", date: "2026-12-24" },
+      ],
+    },
+  }));
+  await seed(page, state);
+  await openView(page, "dashboard");
+  const drawer = await openAssistant(page);
+  await drawer.getByRole("textbox", { name: "Message" }).fill("Party 6400");
+  await drawer.getByRole("button", { name: "Send message" }).click();
+  await expect(drawer.getByText("UnionBank · Daily Expenses · Food · Party")).toBeVisible();
+  await expect(drawer.getByText("Dec 24")).toBeVisible();
+  await drawer.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(drawer.getByText("Confirmed", { exact: true })).toBeVisible();
+
+  // Another tab archives the account, now empty, while the toast is up.
+  await page.locator("[data-toast]").hover();
+  await page.evaluate(
+    ({ key, id }) => {
+      const saved = JSON.parse(localStorage.getItem(key)!);
+      saved.accounts.find((a: { id: string }) => a.id === id).archived = true;
+      localStorage.setItem(key, JSON.stringify(saved));
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    },
+    { key: STORAGE_KEY, id: daily.id }
+  );
+  await undo(page);
+  await expect(page.locator("[data-toast]")).toContainText(/archived/);
+  await expect(drawer.getByText("Confirmed", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0);
+  expect((await savedState(page)).transactions).toHaveLength(1);
 });
 
 test.describe("access code", () => {

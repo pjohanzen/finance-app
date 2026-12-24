@@ -749,11 +749,31 @@ export function deleteBill(state: FinanceState, id: string): StateResult<Bill> {
   return done({ ...state, bills: state.bills.filter((b) => b.id !== id) }, bill);
 }
 
+/**
+ * Puts an item back as it was: over its current version, or, after a delete, where
+ * its creation date places it. Lists are in creation order, some newest first.
+ */
+function putBack<T extends { id: string; createdAt?: string }>(
+  items: T[],
+  item: T,
+  newestFirst = false
+): T[] {
+  if (items.some((i) => i.id === item.id)) {
+    return items.map((i) => (i.id === item.id ? item : i));
+  }
+  const made = (i: T) => i.createdAt ?? "";
+  const next = items.findIndex((i) =>
+    newestFirst ? made(i) < made(item) : made(i) > made(item)
+  );
+  const at = next === -1 ? items.length : next;
+  return [...items.slice(0, at), item, ...items.slice(at)];
+}
+
+/** Undoes an edit or a delete of a bill. */
 export function restoreBill(state: FinanceState, bill: Bill): StateResult<Bill> {
-  if (state.bills.some((b) => b.id === bill.id)) return done(state, bill);
   const known = state.paySchedule.cutoffs.some((c) => c.id === bill.cutoffId);
   const restored = known ? bill : { ...bill, cutoffId: "" };
-  return done({ ...state, bills: [...state.bills, restored] }, restored);
+  return done({ ...state, bills: putBack(state.bills, restored) }, restored);
 }
 
 /** Moves past the earliest unpaid due date without a payment, for one settled elsewhere. */
@@ -1187,6 +1207,15 @@ export function updatePlannedPurchase(
   );
 }
 
+/** Undoes the delete of an item. */
+export function restorePlannedPurchase(
+  state: FinanceState,
+  item: PlannedPurchase
+): StateResult<PlannedPurchase> {
+  const plannedPurchases = putBack(state.plannedPurchases, item, true);
+  return done({ ...state, plannedPurchases }, item);
+}
+
 export interface AccountSplit {
   accountId: string;
   amountCents: number;
@@ -1219,6 +1248,7 @@ export function buyPlannedPurchase(
   const bought: PlannedPurchase = {
     ...item,
     status: "PURCHASED",
+    previousStatus: item.status,
     transactionIds: result.value.map((t) => t.id),
   };
   return done(
@@ -1232,18 +1262,19 @@ export function buyPlannedPurchase(
   );
 }
 
-/** Reverses a purchase: removes its expenses and returns the item to PLANNED. */
+/** Reverses a purchase: removes its expenses and returns the item to its old status. */
 export function undoPlannedPurchase(
   state: FinanceState,
   id: string
 ): StateResult<PlannedPurchase> {
   const item = state.plannedPurchases.find((p) => p.id === id);
   if (!item) return refuse("That item no longer exists.");
+  if (item.status !== "PURCHASED") return done(state, item);
   const result = deleteTransactions(state, item.transactionIds ?? []);
   if (!result.ok) return result;
-  const { transactionIds: _dropped, ...rest } = item;
-  void _dropped;
-  const reopened: PlannedPurchase = { ...rest, status: "PLANNED" };
+  const { transactionIds: _ids, previousStatus = "PLANNED", ...rest } = item;
+  void _ids;
+  const reopened: PlannedPurchase = { ...rest, status: previousStatus };
   return done(
     {
       ...result.state,
@@ -1307,6 +1338,15 @@ export function updatePendingInflow(
   );
 }
 
+/** Undoes the delete of an inflow. */
+export function restorePendingInflow(
+  state: FinanceState,
+  inflow: PendingInflow
+): StateResult<PendingInflow> {
+  const pendingInflows = putBack(state.pendingInflows, inflow, true);
+  return done({ ...state, pendingInflows }, inflow);
+}
+
 /**
  * Turns an inflow into cash. The splits must add up to what actually arrived, so
  * no part of it goes unrecorded. Purchases listed are then bought from the given
@@ -1364,6 +1404,7 @@ export function receivePendingInflow(
   const completed: PendingInflow = {
     ...inflow,
     status: "COMPLETED",
+    previousStatus: inflow.status,
     receivedAt: new Date().toISOString(),
     receivedCents: params.receivedCents,
     transactionIds: credited.value.map((t) => t.id),
@@ -1379,7 +1420,7 @@ export function receivePendingInflow(
   );
 }
 
-/** Takes the cash back out and returns the inflow to waiting. Purchases stay bought. */
+/** Takes the cash back out and returns the inflow to its old status. Purchases stay bought. */
 export function undoReceivedInflow(
   state: FinanceState,
   id: string
@@ -1394,22 +1435,22 @@ export function undoReceivedInflow(
   }
   const result = deleteTransactions(state, inflow.transactionIds);
   if (!result.ok) return result;
-  const waiting: PendingInflow = {
+  const reopened: PendingInflow = {
     id: inflow.id,
     source: inflow.source,
     amountCents: inflow.amountCents,
     ...(inflow.expectedDate ? { expectedDate: inflow.expectedDate } : {}),
     ...(inflow.note ? { note: inflow.note } : {}),
-    status: "WAITING ON EXTERNAL PARTY",
+    status: inflow.previousStatus ?? "WAITING ON EXTERNAL PARTY",
     createdAt: inflow.createdAt,
   };
   return done(
     {
       ...result.state,
       pendingInflows: result.state.pendingInflows.map((i) =>
-        i.id === id ? waiting : i
+        i.id === id ? reopened : i
       ),
     },
-    waiting
+    reopened
   );
 }

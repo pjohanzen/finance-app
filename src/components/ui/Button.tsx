@@ -51,6 +51,20 @@ export function Button({
   );
 }
 
+/** A link-like action next to a heading or inside a sentence. 44px tall to a finger. */
+export function TextButton({
+  className = "",
+  ...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      className={`-mb-2 -mt-3.5 inline-flex min-h-[44px] items-center rounded-md text-xs font-medium text-[var(--apple-blue-text)] sm:my-0 sm:min-h-0 ${className}`}
+      {...rest}
+    />
+  );
+}
+
 interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   /** Read by screen readers and shown as a tooltip. */
   label: string;

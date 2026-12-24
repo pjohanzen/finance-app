@@ -21,6 +21,7 @@ interface ToastState {
   id: number;
   message: string;
   onUndo?: () => unknown;
+  durationMs: number;
 }
 
 function getRefusal(result: unknown): string | null {
@@ -38,34 +39,28 @@ const UndoToastContext = createContext<UndoToastContextValue | null>(null);
 
 export function UndoToastProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [held, setHeld] = useState(false);
   const counterRef = useRef(0);
 
   const dismissToast = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
     setToast(null);
+    setHeld(false);
   }, []);
 
   const showToast = useCallback(
     ({ message, onUndo, durationMs = 5000 }: UndoToastOptions) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      const id = ++counterRef.current;
-      setToast({ id, message, onUndo });
-      timerRef.current = setTimeout(() => {
-        setToast((curr) => (curr?.id === id ? null : curr));
-      }, durationMs);
+      setToast({ id: ++counterRef.current, message, onUndo, durationMs });
+      setHeld(false);
     },
     []
   );
 
+  // Starts over after a hold, so the user gets the full time again.
   useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
+    if (!toast || held) return;
+    const timer = setTimeout(dismissToast, toast.durationMs);
+    return () => clearTimeout(timer);
+  }, [toast, held, dismissToast]);
 
   const handleUndo = useCallback(() => {
     const refusal = getRefusal(toast?.onUndo?.());
@@ -80,6 +75,7 @@ export function UndoToastProvider({ children }: { children: React.ReactNode }) {
         toast={toast}
         onUndo={handleUndo}
         onDismiss={dismissToast}
+        onHold={setHeld}
       />
     </UndoToastContext.Provider>
   );

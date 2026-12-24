@@ -28,6 +28,7 @@ import { AssistantDrawer } from "@/components/ai/AssistantDrawer";
 import { DataSafetyBanners } from "@/components/shell/DataSafetyBanners";
 import { LoadingScreen } from "@/components/shell/LoadingScreen";
 import { Button, IconButton } from "@/components/ui/Button";
+import { useFocusRecovery } from "@/components/ui/focusRecovery";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 const NAV_ITEMS = [
@@ -88,6 +89,7 @@ export default function HomePage() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const shownView = useRef(activeId);
+  useFocusRecovery();
 
   const openQuickLog = (mode: QuickLogMode = "expense") => {
     setQuickLogMode(mode);

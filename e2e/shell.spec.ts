@@ -1,4 +1,4 @@
-import { expect, expectNoSidewaysScroll, filledState, openView, seed, test } from "./fixtures";
+import { accountWith, expect, expectNoSidewaysScroll, filledState, openView, seed, test, undo } from "./fixtures";
 
 const VIEWS = [
   ["dashboard", "Dashboard"],
@@ -91,4 +91,34 @@ test("sends its security headers", async ({ request }) => {
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["x-content-type-options"]).toBe("nosniff");
   expect(headers["x-powered-by"]).toBeUndefined();
+});
+
+test("keyboard: focus stays close when a row disappears, and Tab reaches Undo from a sheet", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Needs a keyboard");
+  await seed(page, filledState());
+  await openView(page, "bills");
+  await page.getByRole("button", { name: "Edit Internet" }).press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("section:focus")).toContainText("Rent");
+  await undo(page);
+
+  await openView(page, "dashboard");
+  const account = accountWith(filledState(), "daily_expense");
+  await page.getByRole("button", { name: new RegExp(`^${account.name}`) }).press("Enter");
+  const sheet = page.getByRole("dialog", { name: account.name });
+  await sheet.getByLabel(/^What your bank shows/).fill("6,000");
+  await page.keyboard.press("Enter");
+  const undoButton = page.getByRole("button", { name: "Undo" });
+  await expect(undoButton).toBeVisible();
+  for (let i = 0; i < 25 && !(await undoButton.evaluate((el) => el === document.activeElement)); i += 1) {
+    await page.keyboard.press("Tab");
+  }
+  await expect(undoButton).toBeFocused();
+  // The toast normally leaves after 5 seconds. It stays while it has focus.
+  await page.waitForTimeout(6_000);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-toast] button")).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  expect(await sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 });

@@ -141,17 +141,8 @@ function BillForm({
     showToast({
       message: bill ? `Saved ${savedBill.name}` : `Added ${savedBill.name}`,
       onUndo: () => {
-        const removed = deleteBill(savedBill.id);
-        if (!removed.ok) {
-          onProblem(removed.error);
-          return;
-        }
-        if (bill) {
-          const restored = restoreBill(bill);
-          onProblem(restored.ok ? null : restored.error);
-        } else {
-          onProblem(null);
-        }
+        const undone = bill ? restoreBill(bill) : deleteBill(savedBill.id);
+        onProblem(undone.ok ? null : undone.error);
       },
     });
     onClose();

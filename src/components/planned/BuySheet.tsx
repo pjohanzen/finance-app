@@ -15,7 +15,7 @@ import {
   SplitRow,
   suggestPayment,
 } from "@/components/planned/splits";
-import { revertPurchase } from "@/components/planned/undo";
+import { getError } from "@/components/planned/undo";
 import { usePurchaseCheck } from "@/components/planned/usePurchaseCheck";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
@@ -66,8 +66,8 @@ function firstRows(accounts: Account[], priceCents: number): SplitRow[] {
 }
 
 function BuyForm({ item, onClose, onProblem }: FormProps) {
-  const finance = useFinance();
-  const { today, usableAccounts, buyPlannedPurchase } = finance;
+  const { today, usableAccounts, buyPlannedPurchase, undoPlannedPurchase } =
+    useFinance();
   const { showToast } = useUndoToast();
   const { money } = useFormat();
   const { verdict } = usePurchaseCheck()(item.amountCents);
@@ -117,7 +117,7 @@ function BuyForm({ item, onClose, onProblem }: FormProps) {
     saved.current = true;
     showToast({
       message: `Bought ${item.name} for ${money(item.amountCents)}`,
-      onUndo: () => onProblem(revertPurchase(finance, item)),
+      onUndo: () => onProblem(getError(undoPlannedPurchase(item.id))),
     });
     onClose();
   };

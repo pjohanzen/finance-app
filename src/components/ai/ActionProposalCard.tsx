@@ -9,6 +9,9 @@ import {
   ShoppingBag,
   Clock,
 } from "lucide-react";
+import { useFinance } from "@/context/FinanceContext";
+import { useFormat } from "@/context/useFormat";
+import { getAccountLabel } from "@/lib/accounts";
 import { ProposedAction } from "@/lib/ai/types";
 import { Money } from "@/components/ui/Money";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -29,6 +32,13 @@ export function ActionProposalCard({
   onConfirm,
   onDismiss,
 }: ActionProposalCardProps) {
+  const { accounts } = useFinance().state;
+  const { date } = useFormat();
+  /** Names the bank too: two banks can each have a "Savings". */
+  const label = (id: string, name: string) => {
+    const account = accounts.find((a) => a.id === id);
+    return account ? getAccountLabel(account, accounts) : name;
+  };
   const meta = (() => {
     switch (action.type) {
       case "LOG_EXPENSE":
@@ -37,8 +47,8 @@ export function ActionProposalCard({
           icon: MinusCircle,
           moneySign: "minus" as const,
           moneyTone: "negative" as const,
-          subtitle: `${action.accountName} · ${action.category}${action.note ? ` — ${action.note}` : ""}`,
-          detail: action.date,
+          subtitle: `${label(action.accountId, action.accountName)} · ${action.category}${action.note ? ` · ${action.note}` : ""}`,
+          detail: date(action.date),
         };
       case "LOG_TRANSFER":
         return {
@@ -46,8 +56,8 @@ export function ActionProposalCard({
           icon: ArrowLeftRight,
           moneySign: "none" as const,
           moneyTone: "default" as const,
-          subtitle: `${action.fromAccountName} → ${action.toAccountName}${action.note ? ` · ${action.note}` : ""}`,
-          detail: action.date,
+          subtitle: "",
+          detail: date(action.date),
         };
       case "ADD_PLANNED_PURCHASE":
         return {
@@ -66,7 +76,7 @@ export function ActionProposalCard({
           moneyTone: "warning" as const,
           subtitle: `${action.source}${action.note ? ` · ${action.note}` : ""}`,
           detail: action.expectedDate
-            ? `Expected ${action.expectedDate} · Waiting on external party`
+            ? `Expected ${date(action.expectedDate)} · Waiting on external party`
             : "Waiting on external party",
         };
     }
@@ -101,12 +111,13 @@ export function ActionProposalCard({
             <div className="mt-0.5 text-xs text-[var(--apple-text)]">
               {action.type === "LOG_TRANSFER" ? (
                 <span className="inline-flex flex-wrap items-center gap-1">
-                  <span>{action.fromAccountName}</span>
+                  <span>{label(action.fromAccountId, action.fromAccountName)}</span>
                   <ArrowRight
                     className="h-3 w-3 text-[var(--apple-text-secondary)]"
                     strokeWidth={1.75}
+                    aria-label="to"
                   />
-                  <span>{action.toAccountName}</span>
+                  <span>{label(action.toAccountId, action.toAccountName)}</span>
                   {action.note ? (
                     <span className="text-[var(--apple-text-secondary)]">
                       · {action.note}

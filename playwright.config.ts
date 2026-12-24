@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 3107;
+/** Set E2E_PORT when another program already uses this one. */
+const PORT = Number(process.env.E2E_PORT) || 3417;
 
 /** Runs against the production build. Build first: `npm run e2e` does both. */
 export default defineConfig({
@@ -16,6 +17,7 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}`,
     locale: "en-PH",
     timezoneId: "Asia/Manila",
+    actionTimeout: 15_000,
     trace: "retain-on-failure",
   },
   projects: [

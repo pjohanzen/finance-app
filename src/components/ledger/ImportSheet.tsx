@@ -50,6 +50,7 @@ function ImportForm({ onClose, onUndoFailed }: ImportFormProps) {
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [problems, setProblems] = useState<ImportProblem[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const newestFile = useRef<File | null>(null);
 
   const showProblem = (message: string) => setProblems([{ row: null, message }]);
 
@@ -57,6 +58,7 @@ function ImportForm({ onClose, onUndoFailed }: ImportFormProps) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    newestFile.current = file;
     setFilename(file.name);
     setPlan(null);
     setProblems([]);
@@ -66,7 +68,10 @@ function ImportForm({ onClose, onUndoFailed }: ImportFormProps) {
       return;
     }
     try {
-      const text = decodeCsv(await file.arrayBuffer());
+      const bytes = await file.arrayBuffer();
+      // Another file was chosen while this one was read.
+      if (newestFile.current !== file) return;
+      const text = decodeCsv(bytes);
       if (!text.ok) {
         showProblem(text.error);
         return;

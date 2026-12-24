@@ -531,3 +531,62 @@ describe("importing a payment for an installment that is already used up", () =>
     expect(undone.bills[0].remainingMonths).toBe(0);
   });
 });
+
+describe("undo puts an item back exactly as it was", () => {
+  const at = (day: number) => vi.setSystemTime(new Date(2026, 11, day, 9));
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("keeps a bill in its place after an edit or a delete", () => {
+    at(1);
+    let { state } = twoAccountState();
+    const dated = unwrap(ops.addCutoffs(state, [{ label: "1st", dayOfMonth: 1 }]));
+    state = dated.state;
+    for (const [i, name] of ["Rent", "Internet", "Water"].entries()) {
+      at(2 + i);
+      state = unwrap(
+        ops.addBill(state, { name, amountCents: 1_000, cutoffId: dated.value[0].id, isInstallment: false, active: true })
+      ).state;
+    }
+    const [, internet] = state.bills;
+    const edited = unwrap(ops.updateBill(state, internet.id, { name: "Fiber", category: "Home" })).state;
+    expect(unwrap(ops.restoreBill(edited, internet)).state).toEqual(state);
+    const deleted = unwrap(ops.deleteBill(state, internet.id)).state;
+    expect(unwrap(ops.restoreBill(deleted, internet)).state).toEqual(state);
+  });
+
+  it("keeps a planned item and an inflow in their place after a delete", () => {
+    let { state } = twoAccountState();
+    for (const [i, name] of ["Desk", "Lamp", "Chair"].entries()) {
+      at(1 + i);
+      state = unwrap(ops.addPlannedPurchase(state, { name, amountCents: 1_000 })).state;
+      state = unwrap(ops.addPendingInflow(state, { source: name, amountCents: 1_000 })).state;
+    }
+    const lamp = state.plannedPurchases[1];
+    const inflow = state.pendingInflows[1];
+    const without = {
+      ...state,
+      plannedPurchases: state.plannedPurchases.filter((p) => p !== lamp),
+      pendingInflows: state.pendingInflows.filter((p) => p !== inflow),
+    };
+    const back = unwrap(ops.restorePlannedPurchase(without, lamp)).state;
+    expect(unwrap(ops.restorePendingInflow(back, inflow)).state).toEqual(state);
+  });
+
+  it("returns a waiting purchase and a planned inflow to that status, also after a reload", () => {
+    at(1);
+    const { state: empty, alpha } = twoAccountState();
+    const item = unwrap(ops.addPlannedPurchase(empty, { name: "Desk", amountCents: 1_000, status: "WAITING" }));
+    const inflow = unwrap(ops.addPendingInflow(item.state, { source: "Ana", amountCents: 1_000, status: "PLANNED" }));
+    const paid = [{ accountId: alpha, amountCents: 1_000 }];
+    let state = unwrap(ops.buyPlannedPurchase(inflow.state, { id: item.value.id, payments: paid })).state;
+    state = unwrap(ops.receivePendingInflow(state, { id: inflow.value.id, receivedCents: 1_000, splits: paid })).state;
+    state = validateAndMigrateState(JSON.parse(JSON.stringify(state)));
+    state = unwrap(ops.undoPlannedPurchase(state, item.value.id)).state;
+    // A second Undo, from the toast and then the list, changes nothing.
+    state = unwrap(ops.undoPlannedPurchase(state, item.value.id)).state;
+    state = unwrap(ops.undoReceivedInflow(state, inflow.value.id)).state;
+    expect(state.plannedPurchases).toEqual([item.value]);
+    expect(state.pendingInflows).toEqual([inflow.value]);
+  });
+});

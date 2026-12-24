@@ -101,3 +101,17 @@ test("builds the email script from the current rules", async ({ page }) => {
   await page.getByRole("button", { name: "Download" }).click();
   expect((await download).suggestedFilename()).toBe("payday-router.gs");
 });
+
+test("skips a due date that was settled outside the app", async ({ page }) => {
+  const first = section(page, "1st Cutoff");
+  await page.getByRole("button", { name: "Pay Rent" }).click();
+  const sheet = page.getByRole("dialog", { name: "Pay Rent" });
+  await sheet.getByRole("button", { name: "Skip this due date" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(first).toContainText("Due Feb 1, 2027");
+  const saved = await savedState(page);
+  expect(saved.transactions).toEqual([]);
+
+  await undo(page);
+  await expect(first).not.toContainText("Feb 1");
+});

@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { Fragment, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
 import { IconButton } from "@/components/ui/Button";
+import { recoverFocus } from "@/components/ui/focusRecovery";
 import { APPLE_SPRING } from "@/components/ui/MotionProvider";
 
 interface SheetModalProps {
@@ -20,9 +21,16 @@ interface SheetModalProps {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+function getFocusable(container: Element | null): Element[] {
+  return [
+    ...(container?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []),
+  ].filter((el) => el.offsetParent !== null);
+}
+
 /**
- * Keeps keyboard focus inside an open dialog, closes it on Escape, stops the page
- * behind from scrolling, and returns focus to where it was on close.
+ * Keeps keyboard focus inside an open dialog and the toast above it, closes the dialog
+ * on Escape, stops the page behind from scrolling, and returns focus to where it was
+ * on close. Returns how many times it has opened.
  */
 export function useDialogBehavior(
   open: boolean,
@@ -33,9 +41,13 @@ export function useDialogBehavior(
   // taken focus, and closing would try to return it to that field.
   const [opener, setOpener] = useState<Element | null>(null);
   const [wasOpen, setWasOpen] = useState(false);
+  const [openCount, setOpenCount] = useState(0);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setOpener(document.activeElement);
+    if (open) {
+      setOpener(document.activeElement);
+      setOpenCount(openCount + 1);
+    }
   }
 
   const onCloseRef = useRef(onClose);
@@ -56,29 +68,34 @@ export function useDialogBehavior(
         return;
       }
       if (e.key !== "Tab" || !ref.current) return;
-      const items = [
-        ...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE),
-      ].filter((el) => el.offsetParent !== null);
-      const first = items[0];
-      const last = items.at(-1);
-      if (!first || !last) return;
+      const inPanel = getFocusable(ref.current);
+      const inToast = getFocusable(document.querySelector("[data-toast]"));
       const active = document.activeElement;
-      const isOutside = !ref.current.contains(active);
-      if (e.shiftKey && (active === first || active === ref.current || isOutside)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (active === last || isOutside)) {
-        e.preventDefault();
-        first.focus();
-      }
+      const isInToast = active !== null && inToast.includes(active);
+      const isLost = !isInToast && !ref.current.contains(active);
+      const here = isInToast ? inToast : inPanel;
+      const other = isInToast || inToast.length === 0 ? inPanel : inToast;
+      // Moves by hand only at the ends. In between the browser knows best: a date
+      // field, for one, has several stops of its own.
+      const isAtEnd = e.shiftKey
+        ? active === here[0] || active === ref.current
+        : active === here.at(-1);
+      if (!isAtEnd && !isLost) return;
+      const next = e.shiftKey ? other.at(-1) : isLost ? inPanel[0] : other[0];
+      if (!(next instanceof HTMLElement)) return;
+      e.preventDefault();
+      next.focus();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = previousOverflow;
-      if (opener instanceof HTMLElement) opener.focus();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      else recoverFocus();
     };
   }, [open, opener, ref]);
+
+  return openCount;
 }
 
 export function SheetModal({
@@ -91,7 +108,7 @@ export function SheetModal({
   children,
 }: SheetModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
-  useDialogBehavior(open, onClose, panelRef);
+  const openCount = useDialogBehavior(open, onClose, panelRef);
 
   return (
     <AnimatePresence>
@@ -149,7 +166,8 @@ export function SheetModal({
             </div>
 
             <div className="overflow-y-auto overscroll-contain px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-              {children}
+              {/* The key clears a form that is reopened while it still slides away. */}
+              <Fragment key={openCount}>{children}</Fragment>
             </div>
           </motion.div>
         </div>

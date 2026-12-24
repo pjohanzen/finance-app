@@ -5,6 +5,7 @@ import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
 import { sortTransactions } from "@/lib/ledger";
 import { TransactionSummary } from "@/components/ledger/TransactionSummary";
+import { TextButton } from "@/components/ui/Button";
 import { GroupedList, GroupedRow } from "@/components/ui/GroupedList";
 
 const SHOWN = 5;
@@ -22,13 +23,7 @@ export function RecentActivity({ onOpenLedger }: { onOpenLedger: () => void }) {
     <GroupedList
       title="Recent activity"
       headerRight={
-        <button
-          type="button"
-          onClick={onOpenLedger}
-          className="text-xs font-medium text-[var(--apple-blue-text)]"
-        >
-          See all
-        </button>
+        <TextButton onClick={onOpenLedger}>See all</TextButton>
       }
     >
       {latest.map((tx) => (

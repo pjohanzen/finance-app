@@ -54,8 +54,12 @@ function getFields(inflow: PendingInflow): InflowInput {
 }
 
 function InflowForm({ inflow, onClose, onProblem }: FormProps) {
-  const { addPendingInflow, updatePendingInflow, deletePendingInflow } =
-    useFinance();
+  const {
+    addPendingInflow,
+    updatePendingInflow,
+    deletePendingInflow,
+    restorePendingInflow,
+  } = useFinance();
   const { showToast } = useUndoToast();
   const { errors, setErrors, clearError } = useFieldErrors();
   const [formError, setFormError] = useState<string | null>(null);
@@ -128,7 +132,7 @@ function InflowForm({ inflow, onClose, onProblem }: FormProps) {
     deletePendingInflow(inflow.id);
     showToast({
       message: `Deleted ${inflow.source}`,
-      onUndo: () => onProblem(getError(addPendingInflow(getFields(inflow)))),
+      onUndo: () => onProblem(getError(restorePendingInflow(inflow))),
     });
     onClose();
   };

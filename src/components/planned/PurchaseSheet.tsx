@@ -46,8 +46,12 @@ function getFields({ name, amountCents, note, status }: PlannedPurchase) {
 }
 
 function PurchaseForm({ item, onClose, onProblem }: FormProps) {
-  const { addPlannedPurchase, updatePlannedPurchase, deletePlannedPurchase } =
-    useFinance();
+  const {
+    addPlannedPurchase,
+    updatePlannedPurchase,
+    deletePlannedPurchase,
+    restorePlannedPurchase,
+  } = useFinance();
   const { showToast } = useUndoToast();
   const { errors, setErrors, clearError } = useFieldErrors();
   const [formError, setFormError] = useState<string | null>(null);
@@ -112,7 +116,7 @@ function PurchaseForm({ item, onClose, onProblem }: FormProps) {
     deletePlannedPurchase(item.id);
     showToast({
       message: `Deleted ${item.name}`,
-      onUndo: () => onProblem(getError(addPlannedPurchase(getFields(item)))),
+      onUndo: () => onProblem(getError(restorePlannedPurchase(item))),
     });
     onClose();
   };

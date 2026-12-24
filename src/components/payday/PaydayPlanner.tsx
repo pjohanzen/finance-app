@@ -11,7 +11,7 @@ import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
 import { parsePayoutFromEmail } from "@/lib/emailParser";
 import { detectCurrentCutoff } from "@/lib/paySchedule";
 import { findDuplicateRun } from "@/lib/stateOps";
-import { Button } from "@/components/ui/Button";
+import { Button, TextButton } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { AccountField, DateField } from "@/components/ui/Field";
 import { GroupedList, GroupedRow } from "@/components/ui/GroupedList";
@@ -55,6 +55,7 @@ export function PaydayPlanner({
   const [error, setError] = useState<string | null>(null);
 
   const payoutCents = Math.max(0, parseAmountToCents(payout) ?? 0);
+  const isPayoutUnread = payout.trim() !== "" && payoutCents === 0;
   const plan = useMemo(
     () =>
       calculateCutoffAllocation({
@@ -106,7 +107,9 @@ export function PaydayPlanner({
       return;
     }
     showToast({
-      message: `Split ${money(payoutCents)} across your accounts`,
+      message: run.items.some((i) => i.kind === "transfer")
+        ? `Split ${money(payoutCents)} across your accounts`
+        : `Logged a payout of ${money(payoutCents)}`,
       onUndo: () => discardPaydayRun(run.id),
     });
   };
@@ -147,8 +150,18 @@ export function PaydayPlanner({
                   setError(null);
                 }}
                 placeholder="0.00"
+                aria-invalid={isPayoutUnread || undefined}
+                aria-describedby={isPayoutUnread ? "payout-problem" : undefined}
                 className="mt-1 w-full bg-transparent !text-3xl font-semibold tracking-[-0.025em] tabular-nums !outline-none"
               />
+              {isPayoutUnread && (
+                <p
+                  id="payout-problem"
+                  className="mt-1 text-xs font-medium text-[var(--apple-red-text)]"
+                >
+                  Enter an amount greater than 0, such as 25,000.
+                </p>
+              )}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <AccountField
@@ -234,13 +247,9 @@ export function PaydayPlanner({
           <GroupedList
             title={`Split of ${money(payoutCents)}`}
             headerRight={
-              <button
-                type="button"
-                onClick={() => onNavigate("bills")}
-                className="text-xs font-medium text-[var(--apple-blue-text)]"
-              >
+              <TextButton onClick={() => onNavigate("bills")}>
                 Edit rules
-              </button>
+              </TextButton>
             }
             footer={
               plan.unallocatedCents > 0

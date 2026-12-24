@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { revertPurchase, revertReceipt } from "@/components/planned/undo";
+import { revertReceipt } from "@/components/planned/undo";
 import * as stateOps from "@/lib/stateOps";
 import { twoAccountState, unwrap } from "@/lib/__tests__/helpers";
 import { FinanceState, OpResult } from "@/types/finance";
@@ -21,16 +21,8 @@ function workspace(initial: FinanceState) {
     ops: {
       undoPlannedPurchase: (id: string) =>
         run((s) => stateOps.undoPlannedPurchase(s, id)),
-      updatePlannedPurchase: (
-        id: string,
-        patch: Parameters<typeof stateOps.updatePlannedPurchase>[2]
-      ) => run((s) => stateOps.updatePlannedPurchase(s, id, patch)),
       undoReceivedInflow: (id: string) =>
         run((s) => stateOps.undoReceivedInflow(s, id)),
-      updatePendingInflow: (
-        id: string,
-        patch: Parameters<typeof stateOps.updatePendingInflow>[2]
-      ) => run((s) => stateOps.updatePendingInflow(s, id, patch)),
     },
   };
 }
@@ -88,7 +80,7 @@ describe("undo", () => {
       );
       expect(bought.ok).toBe(true);
       expect(app.read()).not.toEqual(state);
-      expect(revertPurchase(app.ops, items[0])).toBeNull();
+      expect(app.ops.undoPlannedPurchase(items[0].id).ok).toBe(true);
       expect(app.read()).toEqual(state);
     }
   );

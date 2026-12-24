@@ -21,6 +21,9 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
+  // Goes up when all data is replaced, so no old value stays in a field and is saved.
+  const [replaced, setReplaced] = useState(0);
+  const handleReplaced = () => setReplaced((n) => n + 1);
   return (
     <SheetModal
       open={open}
@@ -31,9 +34,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       {/* Mounted on open, so the fields start from what is saved now. */}
       <div className="space-y-6 divide-y divide-[var(--apple-divider)] [&>*+*]:pt-6">
         <Appearance />
-        <Preferences />
-        <Backup />
-        <Reset />
+        <Preferences key={replaced} />
+        <Backup onReplaced={handleReplaced} />
+        <Reset onReplaced={handleReplaced} />
       </div>
     </SheetModal>
   );
@@ -198,7 +201,7 @@ function readKeptCopies() {
   ].flatMap((copy) => (copy.text ? [{ ...copy, text: copy.text }] : []));
 }
 
-function Backup() {
+function Backup({ onReplaced }: { onReplaced: () => void }) {
   const { today, exportStateJson, importStateJson } = useFinance();
   const { showToast } = useUndoToast();
   const [pasted, setPasted] = useState("");
@@ -216,6 +219,7 @@ function Backup() {
       setMessage({ tone: "error", text: result.error });
       return;
     }
+    onReplaced();
     setPasted("");
     setMessage({
       tone: "success",
@@ -223,9 +227,14 @@ function Backup() {
     });
     showToast({
       message: "Backup restored",
+      durationMs: 15_000,
       onUndo: () => {
-        importStateJson(previous);
-        setMessage(null);
+        const undone = importStateJson(previous);
+        if (undone.ok) {
+          onReplaced();
+          setMessage(null);
+        }
+        return undone;
       },
     });
   };
@@ -350,7 +359,7 @@ function Backup() {
   );
 }
 
-function Reset() {
+function Reset({ onReplaced }: { onReplaced: () => void }) {
   const { resetAllData, exportStateJson, importStateJson } = useFinance();
   const { showToast } = useUndoToast();
   const [confirming, setConfirming] = useState(false);
@@ -358,10 +367,15 @@ function Reset() {
   const handleReset = () => {
     const previous = exportStateJson();
     resetAllData();
+    onReplaced();
     setConfirming(false);
     showToast({
       message: "Everything erased",
-      onUndo: () => importStateJson(previous),
+      onUndo: () => {
+        const undone = importStateJson(previous);
+        if (undone.ok) onReplaced();
+        return undone;
+      },
       durationMs: 15_000,
     });
   };

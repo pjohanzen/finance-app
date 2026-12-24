@@ -212,6 +212,8 @@ export interface PlannedPurchase {
   note?: string;
   /** Expenses logged when the item was bought. */
   transactionIds?: string[];
+  /** What Undo returns a bought item to. */
+  previousStatus?: "PLANNED" | "WAITING";
   createdAt: string;
 }
 
@@ -232,6 +234,8 @@ export interface PendingInflow {
   /** What actually arrived, which can differ from the expected amount. */
   receivedCents?: number;
   transactionIds?: string[];
+  /** What Undo returns a received inflow to. */
+  previousStatus?: "PLANNED" | "WAITING ON EXTERNAL PARTY";
   createdAt: string;
 }
 

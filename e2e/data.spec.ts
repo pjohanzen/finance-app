@@ -44,7 +44,10 @@ test("erasing can be undone, and a bad backup changes nothing", async ({ page })
   expect(await savedState(page)).toEqual(before);
 
   await sheet.getByRole("button", { name: "Erase", exact: true }).click();
+  await sheet.getByLabel("Minimum per day (₱)").fill("350");
   await sheet.getByRole("button", { name: "Yes, Erase" }).click();
+  // Nothing typed before the erase stays in a field, where it could be saved again.
+  await expect(sheet.getByLabel("Minimum per day (₱)")).toHaveValue("");
   await undo(page);
   await expect.poll(() => savedState(page)).toEqual(before);
 });

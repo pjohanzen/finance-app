@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { formatMoney, parseAmountToCents } from "@/lib/currency";
 import { EXTERNAL_ACCOUNT_ID, getOutflowRisk } from "@/lib/accounts";
 import { getFlowTotals } from "@/lib/ledger";
+import { parseISODate } from "@/lib/dates";
 import { detectCurrentCutoff } from "@/lib/paySchedule";
 import { TransactionInput } from "@/lib/stateOps";
 import { Button } from "@/components/ui/Button";
@@ -34,16 +35,22 @@ const SUBMIT_LABEL: Record<QuickLogMode, string> = {
   transfer: "Record Transfer",
 };
 
-export function QuickLogSheet(props: QuickLogSheetProps) {
-  const [mode, setMode] = useState<QuickLogMode>(props.initialMode ?? "expense");
-  useEffect(() => {
-    if (props.open) setMode(props.initialMode ?? "expense");
-  }, [props.open, props.initialMode]);
+export function QuickLogSheet({
+  open,
+  initialMode = "expense",
+  onClose,
+}: QuickLogSheetProps) {
+  const [mode, setMode] = useState(initialMode);
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setMode(initialMode);
+  }
 
   return (
     <SheetModal
-      open={props.open}
-      onClose={props.onClose}
+      open={open}
+      onClose={onClose}
       title="Log an entry"
       maxWidthClass="sm:max-w-md"
       headerLeft={
@@ -61,12 +68,12 @@ export function QuickLogSheet(props: QuickLogSheetProps) {
         />
       }
     >
-      <QuickLogForm key={mode} mode={mode} onClose={props.onClose} />
+      <QuickLogForm mode={mode} onClose={onClose} />
     </SheetModal>
   );
 }
 
-/** Mounted fresh for each opening and mode, so fields never carry over. */
+/** Mounted fresh for each opening. Changing the type keeps what was typed. */
 function QuickLogForm({
   mode,
   onClose,
@@ -82,15 +89,19 @@ function QuickLogForm({
   const daily = usableAccounts.find((a) => a.role === "daily_expense");
   const defaultId = (daily ?? usableAccounts[0])?.id ?? "";
   const [amount, setAmount] = useState("");
-  const [accountId, setAccountId] = useState(defaultId);
+  const [pickedId, setPickedId] = useState(defaultId);
   const [toAccountId, setToAccountId] = useState(
     usableAccounts.find((a) => a.id !== defaultId)?.id ?? ""
   );
   const [externalLabel, setExternalLabel] = useState("");
-  const [category, setCategory] = useState(DEFAULT_CATEGORY[mode]);
+  // Null until typed, so the default follows the type.
+  const [typedCategory, setTypedCategory] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [date, setDate] = useState(today);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{
+    mode: QuickLogMode;
+    text: string;
+  } | null>(null);
   const amountRef = useRef<HTMLInputElement>(null);
 
   if (usableAccounts.length === 0) {
@@ -102,6 +113,12 @@ function QuickLogForm({
     );
   }
 
+  // Only a transfer can start outside your accounts.
+  const accountId =
+    mode !== "transfer" && pickedId === EXTERNAL_ACCOUNT_ID
+      ? defaultId
+      : pickedId;
+  const category = typedCategory ?? DEFAULT_CATEGORY[mode];
   const cents = parseAmountToCents(amount) ?? 0;
   const source = usableAccounts.find((a) => a.id === accountId);
   const risk =
@@ -113,7 +130,7 @@ function QuickLogForm({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (cents <= 0) {
-      setError("Enter an amount greater than 0.");
+      setProblem({ mode, text: "Enter an amount greater than 0." });
       amountRef.current?.focus();
       return;
     }
@@ -124,7 +141,9 @@ function QuickLogForm({
       accountId,
       category: category.trim() || DEFAULT_CATEGORY[mode],
       note: note.trim(),
-      cutoffId: detectCurrentCutoff(state.paySchedule)?.id ?? null,
+      cutoffId:
+        detectCurrentCutoff(state.paySchedule, parseISODate(date) ?? undefined)
+          ?.id ?? null,
       ...(mode === "transfer" ? { toAccountId } : {}),
       ...(mode === "transfer" && accountId === EXTERNAL_ACCOUNT_ID
         ? { externalSourceLabel: externalLabel.trim() || "External / Credit" }
@@ -132,7 +151,7 @@ function QuickLogForm({
     };
     const result = addTransaction(input);
     if (!result.ok) {
-      setError(result.error);
+      setProblem({ mode, text: result.error });
       return;
     }
     const { outCents, transferredCents } = getFlowTotals([result.value]);
@@ -148,7 +167,9 @@ function QuickLogForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {problem?.mode === mode && (
+        <InlineAlert tone="error">{problem.text}</InlineAlert>
+      )}
 
       <div className="rounded-2xl bg-[var(--apple-fill-subtle)] px-4 py-3 focus-within:ring-2 focus-within:ring-[var(--apple-blue)]">
         <label
@@ -167,7 +188,7 @@ function QuickLogForm({
           value={amount}
           onChange={(e) => {
             setAmount(e.target.value);
-            setError(null);
+            setProblem(null);
           }}
           placeholder="0.00"
           className="mt-1 w-full bg-transparent !text-3xl font-semibold tracking-[-0.025em] tabular-nums !outline-none"
@@ -180,7 +201,7 @@ function QuickLogForm({
             mode === "transfer" ? "From" : mode === "income" ? "Into" : "Account"
           }
           value={accountId}
-          onChange={(e) => setAccountId(e.target.value)}
+          onChange={(e) => setPickedId(e.target.value)}
           allowExternal={mode === "transfer"}
         />
         {mode === "transfer" ? (
@@ -194,7 +215,7 @@ function QuickLogForm({
           <TextField
             label="Category"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => setTypedCategory(e.target.value)}
           />
         )}
         {mode === "transfer" && accountId === EXTERNAL_ACCOUNT_ID && (

@@ -57,8 +57,16 @@ Types are in `src/types/finance.ts`. Names from the V2 brief map as follows:
 
 `useFinance()` gives you:
 
-- Data: `state`, `today`, `usableAccounts`, `cash {activeCents, protectedCents, unlockedCents}`, `dailyPace`, `burnRate`, `pendingInflowsTotalCents`.
+- Data: `state`, `today`, `usableAccounts`, `cash {activeCents, protectedCents, unlockedCents, heldCents, overdrawnCents}` (unlocked + protected + held - overdrawn = active), `dailyPace`, `burnRate`, `pendingInflowsTotalCents`.
 - Operations: everything exported from `stateOps.ts`, without the `state` argument. Each returns `{ ok: true, value }` or `{ ok: false, error }` and never throws. `error` is a sentence you can show the user as it is.
+
+Behavior that is easy to miss:
+
+- `Bill.settledThrough` is the last due date that needs no payment. `skipBillPeriod` sets it for a due date settled outside the app.
+- `Transaction.paidSeparately` marks a bill paid from the Bills page while a payday checklist was open. Discarding the checklist keeps that payment.
+- `reopenPaydayRun` turns the newest finished payday back into the open checklist.
+- Loading never saves. `storage.ts` sets `needsSave` only when a migration or repair changed the data, and saving is held while the browser holds the only copy of data the app could not read.
+- Money never moves into an archived account, not even through Undo.
 
 Always handle `ok: false`. Show `error` next to the form or in an `InlineAlert`.
 
@@ -145,25 +153,36 @@ View props are fixed: `DashboardView({ onNavigate, onOpenSettings, onOpenQuickLo
 
 ## 7. Model routing
 
-| Work | Model | Status |
-|---|---|---|
-| Architecture, core logic, payday, assistant, integration, sign-off | Claude Opus 5.6 | in progress |
-| A · Dashboard | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | see section 8 |
-| B · Bills and Planned | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | see section 8 |
-| C · Ledger and CSV | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | see section 8 |
-| D · E2E | Claude Opus 5.6 | waits for A to C |
-| Independent cross-review | Gemini, once the quota resets | waiting |
+The standing rule from the user (2026-12-24, evening): Claude Opus 5.6 leads. Subagents use
+Gemini Helium only, and Claude Opus 5.5 when Helium is not available. When a model hits a limit,
+the next one takes over without asking.
 
-If a model is rate-limited or fails twice: UI and test work goes to Gemini Helium, core logic stays with Opus. Every switch is logged here.
+| Work | Started with | Shipped by |
+|---|---|---|
+| Architecture, core logic, payday, assistant, integration, sign-off | Claude Opus 5.6 | Claude Opus 5.6 |
+| A · Dashboard | Gemini Neon | Claude Opus 5.6 |
+| B1 · Bills, pay dates, rules, email script | Gemini Neon | Claude Opus 5.6, then hardened by Gemini Neon |
+| B2 · Planned and Inflows | Gemini Neon | Claude delegate |
+| C · Ledger and CSV | Gemini Neon | Claude delegate |
+| Review of the money logic | Claude delegate | Claude delegate; fixes by Claude Opus 5.6 |
+| Review of the merged screens | Gemini Helium | Both Claude Opus 5.5 and Gemini Helium, independently; fixes by Claude Opus 5.6 |
+| D · E2E and final QA | Claude Opus 5.6 | Claude Opus 5.6 |
 
 ### Failover log
 
-| When (2026-12-24) | Work | From | To | Reason |
-|---|---|---|---|---|
-| 15:40 | A, B, C | Gemini Neon | Gemini Helium (tried with A) | Antigravity quota used up seconds after the start; no files changed |
-| 15:42 | A, B, C, D | Gemini Helium | Claude Opus 5.6 | Same quota: it covers every Gemini model on the account and resets around 20:15 |
+All times are 2026-12-24. The Antigravity quota covers every Gemini model on the account, so when it is used up Neon and Helium stop together.
 
-The four worktrees held no changes and were removed. Opus built A and half of B directly on `release/v2`. The rest runs in parallel as Claude delegates.
+| When | Work | From | To | Reason |
+|---|---|---|---|---|
+| 15:40 | A, B, C | Gemini Neon | Gemini Helium (tried with A) | Quota used up seconds after the start; no files changed |
+| 15:42 | A, B, C, D | Gemini Helium | Claude Opus 5.6 | Same quota |
+| 16:01, 16:08 | All | | | The Mac restarted; delegates resumed from their commits |
+| 20:19 | Bills hardening | Gemini Neon | Claude Opus 5.6 | Quota used up again after most of the work was done; reviewed, finished and merged |
+| 20:21 | Lead thread | Gemini | Claude Opus 5.6 | Quota; resets around 01:12 |
+| 20:56 | Review of the merged screens | Gemini Helium | Claude Opus 5.5 | Same quota. Helium resumed by itself after the reset and finished its own review on 2026-12-25 |
+
+Two Gemini results were not merged because finished work already covered them: a dashboard rebuild
+(`t3/dashboard-v2-rebuild`) and a second ledger CSV attempt (`t3/ledger-rebuild-csv`). Both branches are kept.
 
 ## 8. Progress
 
@@ -172,9 +191,10 @@ The four worktrees held no changes and were removed. Opus built A and half of B 
 - [x] Shell, onboarding, settings, error pages, assistant hardening
 - [x] A · Dashboard
 - [x] B1 · Bills, pay dates, rules, email script
-- [ ] B2 · Planned and Inflows (Claude delegate, own worktree)
-- [ ] C · Ledger and CSV (Claude delegate, own worktree)
-- [ ] Independent review of the money logic (Claude delegate, read only)
+- [x] B2 · Planned and Inflows
+- [x] C · Ledger and CSV
+- [x] Independent review of the money logic: 15 findings and 4 extras, all fixed or listed in section 11
+- [x] Two independent reviews of the merged screens: 10 findings from Opus 5.5, 14 from Helium, about half shared. All fixed except the two in section 11
 - [ ] E2E at 375×812 and 1280×800
 - [ ] All gates passed
 - [ ] Worktrees pruned
@@ -207,7 +227,43 @@ Found in V2 while building:
 |---|---|
 | A bill paid from Bills stayed unticked in an open payday checklist, so it could be paid twice | Fixed, with a test |
 | A bill paid early was listed again on the next payday | Fixed, with a test |
+| Undo or restore could move money into an archived account | Fixed, with a test |
+| Discarding a payday checklist also removed bills paid from the Bills page | Fixed, with a test |
+| A bill settled outside the app stayed overdue for good | Fixed: "Skip this due date" |
+| Old unpaid due dates were lost after one cycle | Fixed, with a test |
+| Two open tabs could overwrite each other's data | Fixed: a tab reloads its data when another one saves or when it comes back into view |
+| The default email pattern missed amounts such as 21,250.75 in some mails | Fixed, and repaired in saved settings |
+| The generated Apps Script could read its own summary mail as a payout | Fixed, with a test |
+| Other sites could call the assistant route from the user's browser | Fixed: same-origin JSON requests only |
+| "12k" was read as 12 | Fixed: refused with a message |
+| The page title was overwritten after loading | Fixed, with an E2E check |
+| Focus was lost after closing a sheet whose first field takes focus | Fixed, with an E2E check |
+| Secondary text was below 4.5:1 contrast | Fixed in both themes |
+| Overdrawn accounts were hidden inside the cash total | Fixed: shown as their own line |
+| A refused Undo in the assistant showed Confirm again, so an entry could be logged twice | Fixed, with an E2E check |
+| Undo could not be reached by keyboard while a sheet was open, and left after 5 seconds | Fixed: Tab reaches it, and it stays while in use |
+| Settings kept old preferences after a restore or an erase, and could save them back | Fixed, with an E2E check |
+| Backdated quick entries got today's cutoff | Fixed, with an E2E check |
+| Undo moved bills and planned items to another place, and lost their waiting status | Fixed, with tests |
+| A hidden invalid field stopped a new bank from being added, with no message | Fixed |
+| Refused "Finish Payday" and "Reopen" were not shown | Fixed |
+| Focus dropped to the top of the page when a row was removed | Fixed, with an E2E check |
+| Several controls were smaller than 44px on phones | Fixed |
+| Quick Log lost its text when the type changed, or kept it when reopened quickly | Fixed, with an E2E check |
 
 ## 10. Blockers
 
-Gemini quota on Antigravity is used up until about 20:15 on 2026-12-24. Work continues on Claude.
+None for the product. The Gemini quota on Antigravity reset at about 01:12 on 2026-12-25.
+
+The project folder is inside iCloud Drive (`~/Documents`). iCloud leaves conflict copies named "... 2" in `.next` and `.git`, and with little disk space left it moves files out to the cloud. On 2026-12-25 that included tool files in `node_modules` and git objects, which broke ESLint and made `tsc` hang. Final QA ran in a worktree outside iCloud with a clean `npm ci`. Moving the project out of `~/Documents` is the real fix.
+
+## 11. Accepted limitations
+
+- Data lives in one browser. There is no sync. Backups are made by hand in Settings.
+- If the last month of an installment is paid early, the next payday does not refill it.
+- A balance that no longer matches its entries is only noticed within the session in which it happened.
+- Deleting an entry and undoing it can change the order among entries logged in the same instant.
+- Deleting the expense of a bought item leaves the item marked as bought. Undo in "Bought" still works.
+- Editing an entry does not warn about floors. The dashboard shows a breached floor afterwards.
+- Date fields share a row on phones in Quick Log, Edit entry, and the ledger filters. A reviewer warned that Safari on iOS might clip them. Tests run in Chromium only, so this is not confirmed on a real iPhone.
+- The three tabs on Bills fit at 375px in the tests. Much larger system text could shorten "Pay Dates & Rules".

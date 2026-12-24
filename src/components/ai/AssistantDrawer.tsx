@@ -15,6 +15,7 @@ import { APPLE_SPRING } from "@/components/ui/MotionProvider";
 import { useDialogBehavior } from "@/components/ui/SheetModal";
 import { AccessCodeForm } from "@/components/ai/AccessCodeForm";
 import { readAccessCode, saveAccessCode } from "@/lib/ai/accessCode";
+import { OpResult } from "@/types/finance";
 import {
   ActionProposalCard,
   ProposalStatus,
@@ -31,6 +32,9 @@ interface UIMessage {
   content: string;
   proposedActions?: ProposedAction[];
 }
+
+/** For an undo that cannot be refused. */
+const UNDONE: OpResult<null> = { ok: true, value: null };
 
 const STARTER_PROMPTS = [
   "Summarize my daily pace and upcoming bills",
@@ -123,7 +127,7 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
   /** Applies one confirmed proposal. Returns how to undo it, or the reason it failed. */
   const applyAction = (
     action: ProposedAction
-  ): { undo: () => void; message: string } | { error: string } => {
+  ): { undo: () => OpResult<unknown>; message: string } | { error: string } => {
     const amount = formatMoney(action.amountCents, currencySymbol, locale);
     switch (action.type) {
       case "LOG_EXPENSE": {
@@ -171,7 +175,10 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
         });
         return result.ok
           ? {
-              undo: () => deletePlannedPurchase(result.value.id),
+              undo: () => {
+                deletePlannedPurchase(result.value.id);
+                return UNDONE;
+              },
               message: `Added "${action.name}" to planned items`,
             }
           : result;
@@ -185,7 +192,10 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
         });
         return result.ok
           ? {
-              undo: () => deletePendingInflow(result.value.id),
+              undo: () => {
+                deletePendingInflow(result.value.id);
+                return UNDONE;
+              },
               message: `Tracking ${amount} from ${action.source}`,
             }
           : result;
@@ -195,7 +205,11 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
 
   /** One toast covers every action confirmed together, so Undo reverses all of them. */
   const confirmActions = (actions: ProposedAction[]) => {
-    const applied: Array<{ id: string; undo: () => void; message: string }> = [];
+    const applied: Array<{
+      id: string;
+      undo: () => OpResult<unknown>;
+      message: string;
+    }> = [];
     let failure: string | null = null;
     for (const action of actions) {
       if ((actionStatuses[action.id] ?? "pending") !== "pending") continue;
@@ -206,20 +220,31 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
     setErrorMsg(failure);
     if (applied.length === 0) return;
 
-    const setAll = (status: ProposalStatus) =>
+    const setStatus = (ids: string[], status: ProposalStatus) =>
       setActionStatuses((prev) => ({
         ...prev,
-        ...Object.fromEntries(applied.map((a) => [a.id, status])),
+        ...Object.fromEntries(ids.map((id) => [id, status])),
       }));
-    setAll("confirmed");
+    setStatus(
+      applied.map((a) => a.id),
+      "confirmed"
+    );
     showToast({
       message:
         applied.length === 1
           ? applied[0].message
           : `Confirmed ${applied.length} actions`,
       onUndo: () => {
-        for (const action of applied) action.undo();
-        setAll("pending");
+        // Newest first, so money goes back the way it came. What is still logged
+        // stays confirmed, or it could be logged a second time.
+        const results = [...applied]
+          .reverse()
+          .map(({ id, undo }) => ({ id, result: undo() }));
+        setStatus(
+          results.filter((r) => r.result.ok).map((r) => r.id),
+          "pending"
+        );
+        return results.find((r) => !r.result.ok)?.result;
       },
     });
   };

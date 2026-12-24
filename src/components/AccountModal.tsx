@@ -166,8 +166,11 @@ function Details({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const openingCents = opening.trim() ? parseAmountToCents(opening) : 0;
-    const floorCents = floor.trim() ? parseAmountToCents(floor) : 0;
+    // A bank shows neither field, so what was typed before must not stop it.
+    const read = (text: string) =>
+      isGroup || !text.trim() ? 0 : parseAmountToCents(text);
+    const openingCents = read(opening);
+    const floorCents = read(floor);
     const found = {
       name: name.trim() ? undefined : "Enter a name.",
       opening:

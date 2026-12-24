@@ -448,6 +448,9 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
         ),
         ...(p.note ? { note: String(p.note) } : {}),
         ...(transactionIds ? { transactionIds } : {}),
+        ...(p.previousStatus === "PLANNED" || p.previousStatus === "WAITING"
+          ? { previousStatus: p.previousStatus }
+          : {}),
         createdAt: optionalText(p.createdAt) ?? now,
       };
     }
@@ -494,6 +497,10 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
             }
           : {}),
         ...(transactionIds ? { transactionIds } : {}),
+        ...(p.previousStatus === "PLANNED" ||
+        p.previousStatus === "WAITING ON EXTERNAL PARTY"
+          ? { previousStatus: p.previousStatus }
+          : {}),
         createdAt: optionalText(p.createdAt) ?? now,
       };
     }

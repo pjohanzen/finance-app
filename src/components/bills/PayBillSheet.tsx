@@ -9,7 +9,7 @@ import { getBillStatus } from "@/lib/bills";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
 import { isValidISODate, parseISODate } from "@/lib/dates";
 import { Bill } from "@/types/finance";
-import { Button } from "@/components/ui/Button";
+import { Button, TextButton } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { AccountField, DateField, MoneyField } from "@/components/ui/Field";
 import { SheetModal } from "@/components/ui/SheetModal";
@@ -149,13 +149,9 @@ function PayBillForm({
       {nextDueDate && (
         <p className="text-sm text-[var(--apple-text-secondary)]">
           For {formatDate(nextDueDate)}. Already settled elsewhere?{" "}
-          <button
-            type="button"
-            onClick={handleSkip}
-            className="font-medium text-[var(--apple-blue-text)]"
-          >
+          <TextButton onClick={handleSkip} className="!text-sm">
             Skip this due date
-          </button>
+          </TextButton>
         </p>
       )}
       <AccountField

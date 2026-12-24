@@ -25,7 +25,7 @@ export function LedgerTotals({
         <>
           Transfers between your accounts and balance corrections count as
           neither in nor out.
-          {accountLabel && ` Amounts below are the effect on ${accountLabel}.`}
+          {accountLabel && ` In the list, each amount is its effect on ${accountLabel}.`}
         </>
       }
     >

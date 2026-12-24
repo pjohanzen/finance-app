@@ -2,7 +2,7 @@ import { expect, Locator, Page, test as base } from "@playwright/test";
 import { STORAGE_KEY, validateAndMigrateState } from "@/lib/storage";
 import * as ops from "@/lib/stateOps";
 import { applyStarterTemplate } from "@/lib/starterTemplate";
-import { createEmptyState, FinanceState } from "@/types/finance";
+import { Account, AccountRole, createEmptyState, FinanceState } from "@/types/finance";
 
 /** Every test runs at this moment in Manila: a Thursday, 8 days before the 1st. */
 export const NOW = new Date("2026-12-24T10:00:00+08:00");
@@ -102,6 +102,13 @@ export async function savedState(page: Page): Promise<FinanceState> {
   return JSON.parse(
     (await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)) ?? "null"
   );
+}
+
+/** The stash with this role. A bank that only groups stashes is skipped. */
+export function accountWith(state: FinanceState, role: AccountRole): Account {
+  const account = state.accounts.find((a) => a.role === role && !a.isGroup);
+  if (!account) throw new Error(`No ${role} account`);
+  return account;
 }
 
 export async function openView(page: Page, id: string) {

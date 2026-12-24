@@ -42,12 +42,13 @@ export function SegmentedControl<T extends string>({
       {options.map((opt) => {
         const active = opt.value === value;
         return (
+          // The ::before stretches the touch area over the padding, to 44px on phones.
           <button
             key={opt.value}
             type="button"
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 flex items-center justify-center rounded-[8px] font-medium transition-colors active:scale-[0.98] ${
+            className={`relative z-10 flex items-center justify-center rounded-[8px] before:absolute before:inset-x-0 before:-inset-y-[3px] sm:before:hidden font-medium transition-colors active:scale-[0.98] ${
               fullWidth ? "flex-1" : ""
             } ${
               size === "sm"

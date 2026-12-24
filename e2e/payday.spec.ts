@@ -101,3 +101,18 @@ test("reads the payout from a pasted email", async ({ page }) => {
   await page.getByRole("button", { name: "Find Amount" }).click();
   await expect(page.getByText(/No valid payout amount/)).toBeVisible();
 });
+
+test("a finished payday can be reopened", async ({ page }) => {
+  await page.getByRole("button", { name: "1st Cutoff (Day 1)" }).click();
+  await page.getByLabel("Net payout (₱)").fill("25403.86");
+  await page.getByRole("button", { name: "Commit to Ledger" }).click();
+  await page.getByRole("button", { name: "Finish Payday" }).click();
+  await expect(page.getByRole("heading", { name: "Past paydays" })).toBeVisible();
+  await undo(page);
+  await expect(page.getByText("6 of 8 done")).toBeVisible();
+
+  await page.getByRole("button", { name: "Finish Payday" }).click();
+  await page.getByRole("button", { name: /^Reopen 1st Cutoff/ }).click();
+  await expect(page.getByText("6 of 8 done")).toBeVisible();
+  expect((await savedState(page)).transactions).toHaveLength(6);
+});

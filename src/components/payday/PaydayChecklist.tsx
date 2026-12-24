@@ -9,7 +9,7 @@ import { useUndoToast } from "@/context/UndoToastContext";
 import { getAccountLabel, getOutflowRisk } from "@/lib/accounts";
 import { getConfirmedItems } from "@/lib/stateOps";
 import { PaydayRun, PaydayRunItem } from "@/types/finance";
-import { Button } from "@/components/ui/Button";
+import { Button, TextButton } from "@/components/ui/Button";
 import { InlineAlert } from "@/components/ui/Feedback";
 import { GroupedList, GroupedRow } from "@/components/ui/GroupedList";
 import { APPLE_SPRING } from "@/components/ui/MotionProvider";
@@ -99,7 +99,11 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
   };
 
   const finish = () => {
-    closePaydayRun(run.id);
+    const result = closePaydayRun(run.id);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
     showToast({
       message:
         openCount === 0
@@ -167,13 +171,7 @@ export function PaydayChecklist({ run }: { run: PaydayRun }) {
             title={title}
             headerRight={
               kind === "transfer" && openTransfers.length > 1 ? (
-                <button
-                  type="button"
-                  onClick={confirmTransfers}
-                  className="text-xs font-medium text-[var(--apple-blue-text)]"
-                >
-                  Confirm all
-                </button>
+                <TextButton onClick={confirmTransfers}>Confirm all</TextButton>
               ) : undefined
             }
           >
