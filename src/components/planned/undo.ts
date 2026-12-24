@@ -1,5 +1,5 @@
 import type { useFinance } from "@/context/FinanceContext";
-import { PendingInflow, PlannedPurchase } from "@/types/finance";
+import { OpResult, PendingInflow, PlannedPurchase } from "@/types/finance";
 
 type Finance = ReturnType<typeof useFinance>;
 type PurchaseOps = Pick<Finance, "undoPlannedPurchase" | "updatePlannedPurchase">;
@@ -38,4 +38,8 @@ export function revertReceipt(
     if (!updated.ok) errors.push(updated.error);
   }
   return errors.find((error) => error !== null) ?? null;
+}
+
+export function getError(result: OpResult<unknown>): string | null {
+  return result.ok ? null : result.error;
 }
