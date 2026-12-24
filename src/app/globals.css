@@ -3,11 +3,14 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  color-scheme: light;
   --apple-canvas: #f2f2f7;
   --apple-surface: #ffffff;
   --apple-surface-translucent: rgba(255, 255, 255, 0.8);
   --apple-surface-sheet: rgba(255, 255, 255, 0.94);
   --apple-fill: #e5e5ea;
+  /* Must stand out from a card on its own, such as a switch that is off. */
+  --apple-fill-strong: #8e8e93;
   --apple-fill-subtle: rgba(118, 118, 128, 0.12);
   --apple-hover: rgba(0, 0, 0, 0.035);
   --apple-divider: rgba(0, 0, 0, 0.08);
@@ -33,11 +36,13 @@
 }
 
 .dark {
+  color-scheme: dark;
   --apple-canvas: #0b0b0d;
   --apple-surface: #1c1c1e;
   --apple-surface-translucent: rgba(28, 28, 30, 0.8);
   --apple-surface-sheet: rgba(28, 28, 30, 0.94);
   --apple-fill: #2c2c2e;
+  --apple-fill-strong: #6c6c70;
   --apple-fill-subtle: rgba(118, 118, 128, 0.24);
   --apple-hover: rgba(255, 255, 255, 0.055);
   --apple-divider: rgba(255, 255, 255, 0.1);

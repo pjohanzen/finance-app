@@ -2,22 +2,19 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  Sparkles,
-  X,
-  Send,
-  Trash2,
-  KeyRound,
-  CheckCheck,
-  Loader2,
-} from "lucide-react";
+import { CheckCheck, Loader2, Send, Trash2, X } from "lucide-react";
 import { useFinance } from "@/context/FinanceContext";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { buildFinanceContextSnapshot } from "@/lib/ai/contextBuilder";
 import { ProposedAction } from "@/lib/ai/types";
 import { EXTERNAL_ACCOUNT_ID } from "@/lib/accounts";
 import { formatMoney } from "@/lib/currency";
+import { Button, IconButton } from "@/components/ui/Button";
+import { InlineAlert } from "@/components/ui/Feedback";
 import { APPLE_SPRING } from "@/components/ui/MotionProvider";
+import { useDialogBehavior } from "@/components/ui/SheetModal";
+import { AccessCodeForm } from "@/components/ai/AccessCodeForm";
+import { readAccessCode, saveAccessCode } from "@/lib/ai/accessCode";
 import {
   ActionProposalCard,
   ProposalStatus,
@@ -36,10 +33,27 @@ interface UIMessage {
 }
 
 const STARTER_PROMPTS = [
-  "Summarize my daily spending pace and upcoming bills",
-  "Log 250 for lunch from Daily Expense",
-  "Can I afford a 2,500 purchase without hurting my daily pace?",
+  "Summarize my daily pace and upcoming bills",
+  "Which bills does my next payday need to cover?",
+  "How much can I spend without touching protected money?",
 ];
+
+type Setup =
+  | "checking"
+  | "ready"
+  | "needs_code"
+  | "missing_key"
+  | "locked"
+  | "unreachable";
+
+const SETUP_HELP: Partial<Record<Setup, string>> = {
+  missing_key:
+    "To turn on the assistant, set GEMINI_API_KEY on the server and restart it. The rest of the app works without it.",
+  locked:
+    "The assistant is off on this deployment, so nobody else can use your Gemini key. Set ASSISTANT_ACCESS_CODE on the server to turn it on.",
+  unreachable:
+    "The assistant needs a connection to the server. The rest of the app works offline.",
+};
 
 export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
   const {
@@ -61,52 +75,46 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
   >({});
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [apiStatus, setApiStatus] = useState<{
-    checked: boolean;
-    configured: boolean;
-    model: string;
-  }>({ checked: false, configured: true, model: "gemini-4-hydrogen" });
+  const [setup, setSetup] = useState<Setup>("checking");
+  const [model, setModel] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  useDialogBehavior(open, onClose, panelRef);
+  /** Goes up when the thread is cleared, so a late answer to it is dropped. */
+  const threadRef = useRef(0);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     fetch("/api/assistant")
       .then((res) => res.json())
-      .then((data) => {
+      .then((data: { configured?: boolean; access?: string; model?: string }) => {
         if (cancelled) return;
-        setApiStatus({
-          checked: true,
-          configured: Boolean(data.configured),
-          model: data.model || "gemini-4-hydrogen",
-        });
+        setModel(data.model ?? "");
+        setSetup(
+          data.access === "locked"
+            ? "locked"
+            : !data.configured
+              ? "missing_key"
+              : data.access === "code" && !readAccessCode()
+                ? "needs_code"
+                : "ready"
+        );
       })
       .catch(() => {
-        if (cancelled) return;
-        setApiStatus((prev) => ({ ...prev, checked: true, configured: false }));
+        if (!cancelled) setSetup("unreachable");
       });
-
-    const timer = setTimeout(() => {
-      inputRef.current?.focus();
-    }, 80);
-
     return () => {
       cancelled = true;
-      clearTimeout(timer);
     };
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    if (open && setup === "ready") inputRef.current?.focus();
+  }, [open, setup]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -218,7 +226,8 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
 
   const sendMessage = async (textOverride?: string) => {
     const content = (textOverride ?? input).trim();
-    if (!content || loading) return;
+    if (!content || loading || setup !== "ready") return;
+    const thread = threadRef.current;
 
     setErrorMsg(null);
     const userMsg: UIMessage = {
@@ -242,18 +251,21 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
             content: m.content,
           })),
           snapshot,
+          accessCode: readAccessCode(),
         }),
       });
 
       const data = await res.json();
+      if (thread !== threadRef.current) return;
       if (!res.ok) {
-        if (data.error === "MISSING_API_KEY") {
-          setApiStatus((prev) => ({ ...prev, checked: true, configured: false }));
-          setErrorMsg(null);
-        } else {
-          setErrorMsg(data.message || "Could not reach Gemini right now.");
+        // Put the question back, so it can be sent again without retyping.
+        setMessages(messages);
+        setInput(content);
+        if (data.error === "WRONG_ACCESS_CODE") {
+          saveAccessCode("");
+          setSetup("needs_code");
         }
-        setLoading(false);
+        setErrorMsg(data.message || "Gemini did not answer. Try again.");
         return;
       }
 
@@ -267,16 +279,18 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch {
-      setErrorMsg(
-        "Unable to reach /api/assistant. Check your connection or local server."
-      );
+      if (thread !== threadRef.current) return;
+      setMessages(messages);
+      setInput(content);
+      setErrorMsg("Could not reach the server. Check your connection.");
     } finally {
-      setLoading(false);
+      if (thread === threadRef.current) setLoading(false);
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // While an input method is composing, Enter picks a word.
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       sendMessage();
     }
@@ -302,118 +316,92 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
             animate={{ opacity: 1, x: 0, y: 0 }}
             exit={{ opacity: 0, x: 32, y: 24 }}
             transition={APPLE_SPRING}
+            ref={panelRef}
+            tabIndex={-1}
             role="dialog"
-            aria-label="Gemini Finance Assistant"
-            className="relative z-10 flex h-[88vh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] backdrop-blur-xl backdrop-saturate-180 sm:h-screen sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0"
+            aria-modal="true"
+            aria-label="Assistant"
+            className="relative z-10 flex h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--apple-divider)] bg-[var(--apple-surface-sheet)] outline-none backdrop-blur-xl backdrop-saturate-180 sm:h-dvh sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0"
           >
             {/* Mobile grabber */}
             <div className="flex justify-center pt-2.5 sm:hidden">
               <span className="h-1 w-9 rounded-full bg-[var(--apple-fill)]" />
             </div>
 
-            {/* Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--apple-divider)] px-5 py-3.5">
-              <div className="flex items-center gap-2">
-                <Sparkles
-                  className="h-4 w-4 text-[var(--apple-blue)]"
-                  strokeWidth={1.75}
-                />
-                <div>
-                  <h2 className="text-sm font-semibold text-[var(--apple-text)]">
-                    Gemini Assistant
-                  </h2>
-                  <div className="text-[11px] text-[var(--apple-text-secondary)]">
-                    {apiStatus.configured
-                      ? apiStatus.model
-                      : "Offline · API key not set"}
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--apple-divider)] px-5 py-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold tracking-tight text-[var(--apple-text)]">
+                  Assistant
+                </h2>
+                {setup === "ready" && (
+                  <div className="truncate text-xs text-[var(--apple-text-secondary)]">
+                    {model}
                   </div>
-                </div>
+                )}
               </div>
-
               <div className="flex items-center gap-1.5">
                 {messages.length > 0 && (
-                  <button
-                    type="button"
+                  <IconButton
+                    label="Clear conversation"
                     onClick={() => {
+                      threadRef.current += 1;
                       setMessages([]);
                       setActionStatuses({});
                       setErrorMsg(null);
+                      setLoading(false);
                     }}
-                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--apple-fill-subtle)] px-2.5 text-xs font-medium text-[var(--apple-text-secondary)] hover:text-[var(--apple-text)] active:scale-95"
-                    title="Clear conversation"
                   >
-                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    <span>Clear</span>
-                  </button>
+                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                  </IconButton>
                 )}
-                <button
-                  type="button"
+                <IconButton
+                  label="Close"
                   onClick={onClose}
-                  aria-label="Close assistant"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--apple-fill-subtle)] text-[var(--apple-text-secondary)] hover:text-[var(--apple-text)] active:scale-95"
+                  className="bg-[var(--apple-fill-subtle)]"
                 >
                   <X className="h-4 w-4" strokeWidth={1.75} />
-                </button>
+                </IconButton>
               </div>
             </div>
 
             {/* Body */}
-            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-              {/* Missing API Key Setup Notice */}
-              {apiStatus.checked && !apiStatus.configured && (
-                <div className="rounded-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--apple-orange)]">
-                    <KeyRound className="h-4 w-4" strokeWidth={1.75} />
-                    <span>Gemini API Key Required</span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-[var(--apple-text-secondary)]">
-                    Your personal finance app works 100% offline. To enable
-                    natural-language logging and balance-aware advice, add your
-                    Google AI Studio key to{" "}
-                    <code className="font-mono text-[var(--apple-text)]">
-                      .env.local
-                    </code>{" "}
-                    and restart the dev server:
-                  </p>
-                  <pre className="overflow-x-auto rounded-xl bg-[var(--apple-canvas)] p-3 font-mono text-[11px] text-[var(--apple-text)]">
-{`GEMINI_API_KEY=your_google_ai_studio_key
-GEMINI_MODEL=gemini-4-hydrogen
-GEMINI_THINKING_LEVEL=MEDIUM`}
-                  </pre>
-                </div>
+            <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
+              {SETUP_HELP[setup] && (
+                <InlineAlert tone="info">{SETUP_HELP[setup]}</InlineAlert>
+              )}
+              {setup === "needs_code" && (
+                <AccessCodeForm
+                  onSaved={() => {
+                    setErrorMsg(null);
+                    setSetup("ready");
+                  }}
+                />
               )}
 
-              {/* Empty state with 3 Starter Prompt Chips */}
-              {messages.length === 0 && (
-                <div className="space-y-4 py-4">
+              {messages.length === 0 && setup === "ready" && (
+                <div className="space-y-4 py-2">
                   <div>
                     <p className="text-sm font-medium text-[var(--apple-text)]">
-                      Ask about your balances or log entries naturally
+                      Ask about your money, or describe what to log
                     </p>
                     <p className="mt-1 text-xs text-[var(--apple-text-secondary)]">
-                      Gemini sees a read-only snapshot of your active accounts,
-                      daily pace, bills, and pending inflows. Every proposed
-                      action requires your explicit confirmation.
+                      Each message sends your account names, balances, bills, and
+                      planned items to Google Gemini. Nothing changes until you
+                      confirm it.
                     </p>
                   </div>
-
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--apple-text-secondary)]">
-                      Try asking
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      {STARTER_PROMPTS.map((prompt) => (
-                        <button
-                          key={prompt}
-                          type="button"
-                          disabled={!apiStatus.configured || loading}
-                          onClick={() => sendMessage(prompt)}
-                          className="rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3.5 py-2.5 text-left text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-hover)] active:scale-[0.98] disabled:opacity-50"
-                        >
-                          {prompt}
-                        </button>
-                      ))}
-                    </div>
+                  <div className="flex flex-col gap-2">
+                    {STARTER_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        disabled={loading}
+                        onClick={() => sendMessage(prompt)}
+                        className="min-h-[44px] rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3.5 py-2.5 text-left text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-hover)] active:scale-[0.98] sm:min-h-0"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
@@ -445,16 +433,21 @@ GEMINI_THINKING_LEVEL=MEDIUM`}
                       <div className="w-full space-y-2 pt-1">
                         {pendingCount > 1 && (
                           <div className="flex justify-end">
-                            <button
-                              type="button"
+                            <Button
+                              size="sm"
+                              variant="tinted"
+                              icon={
+                                <CheckCheck
+                                  className="h-4 w-4"
+                                  strokeWidth={1.75}
+                                />
+                              }
                               onClick={() =>
                                 confirmActions(msg.proposedActions!)
                               }
-                              className="inline-flex items-center gap-1 rounded-full bg-[var(--apple-blue-subtle)] px-3 py-1 text-xs font-semibold text-[var(--apple-blue)] transition hover:opacity-85 active:scale-95"
                             >
-                              <CheckCheck className="h-3.5 w-3.5" strokeWidth={2} />
-                              Confirm All ({pendingCount})
-                            </button>
+                              Confirm All {pendingCount}
+                            </Button>
                           </div>
                         )}
                         {msg.proposedActions.map((act) => (
@@ -478,51 +471,42 @@ GEMINI_THINKING_LEVEL=MEDIUM`}
               })}
 
               {loading && (
-                <div className="inline-flex items-center gap-2 rounded-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3.5 py-2.5 text-xs text-[var(--apple-text-secondary)]">
+                <div
+                  role="status"
+                  className="inline-flex items-center gap-2 rounded-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3.5 py-2.5 text-xs text-[var(--apple-text-secondary)]"
+                >
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Thinking...</span>
+                  <span>Thinking…</span>
                 </div>
               )}
 
-              {errorMsg && (
-                <div className="rounded-xl bg-[var(--apple-red-subtle)] px-3.5 py-2.5 text-xs font-medium text-[var(--apple-red)]">
-                  {errorMsg}
-                </div>
-              )}
+              {errorMsg && <InlineAlert tone="error">{errorMsg}</InlineAlert>}
 
               <div ref={scrollEndRef} />
             </div>
 
-            {/* Composer */}
-            <div className="border-t border-[var(--apple-divider)] p-3.5">
-              <div className="flex items-end gap-2 rounded-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] p-2">
+            <div className="border-t border-[var(--apple-divider)] p-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+              <div className="flex items-end gap-2 rounded-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] p-2 focus-within:border-[var(--apple-blue)]">
                 <textarea
                   ref={inputRef}
-                  rows={1}
+                  rows={2}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  disabled={!apiStatus.configured || loading}
-                  placeholder={
-                    apiStatus.configured
-                      ? "Log expenses, paste a receipt, or ask a question..."
-                      : "Add GEMINI_API_KEY to .env.local to chat"
-                  }
-                  className="max-h-28 flex-1 resize-none bg-transparent px-2 py-1.5 text-xs focus:outline-none disabled:opacity-50"
+                  disabled={setup !== "ready"}
+                  aria-label="Message"
+                  placeholder="Ask, or paste a receipt"
+                  className="max-h-28 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm !outline-none disabled:opacity-50"
                 />
                 <button
                   type="button"
-                  disabled={!apiStatus.configured || loading || !input.trim()}
+                  disabled={setup !== "ready" || loading || !input.trim()}
                   onClick={() => sendMessage()}
                   aria-label="Send message"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--apple-blue)] text-white transition hover:bg-[var(--apple-blue-hover)] active:scale-95 disabled:opacity-40"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--apple-blue)] text-white transition hover:bg-[var(--apple-blue-hover)] active:scale-95 disabled:opacity-40 sm:h-9 sm:w-9"
                 >
-                  <Send className="h-3.5 w-3.5" strokeWidth={2} />
+                  <Send className="h-4 w-4" strokeWidth={1.75} />
                 </button>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-[var(--apple-text-secondary)]">
-                <span>Actions never mutate balances without confirmation</span>
-                <span>⌘K / Ctrl+K</span>
               </div>
             </div>
           </motion.aside>

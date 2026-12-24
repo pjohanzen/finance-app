@@ -1,11 +1,24 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Archive, Trash2 } from "lucide-react";
+import React, { useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
-import { Account, ACCOUNT_ROLE_META, AccountRole } from "@/types/finance";
+import { useFormat } from "@/context/useFormat";
+import { useUndoToast } from "@/context/UndoToastContext";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
+import { AccountPatch } from "@/lib/stateOps";
+import { Account, ACCOUNT_ROLE_META, AccountRole } from "@/types/finance";
+import { Button } from "@/components/ui/Button";
+import { InlineAlert } from "@/components/ui/Feedback";
+import {
+  AccountField,
+  MoneyField,
+  SelectField,
+  TextField,
+} from "@/components/ui/Field";
+import { Money } from "@/components/ui/Money";
 import { SheetModal } from "@/components/ui/SheetModal";
+import { Switch } from "@/components/ui/Switch";
+import { useFieldErrors } from "@/components/ui/useFieldErrors";
 
 interface AccountModalProps {
   open: boolean;
@@ -13,267 +26,392 @@ interface AccountModalProps {
   onClose: () => void;
 }
 
-const ROLES: AccountRole[] = [
-  "payroll_source",
-  "daily_expense",
-  "bills",
-  "emergency_savings",
-  "goal_reserve",
-  "discretionary",
-];
-
 export function AccountModal({
   open,
   editingAccount,
   onClose,
 }: AccountModalProps) {
-  const {
-    state,
-    addAccount,
-    updateAccount,
-    reconcileAccount,
-    setAccountArchived,
-    deleteAccount,
-  } = useFinance();
-
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<AccountRole>("daily_expense");
-  const [parentId, setParentId] = useState<string>("");
-  const [balanceInput, setBalanceInput] = useState("0.00");
-  const [tempHoldNote, setTempHoldNote] = useState("");
-  const [tempHoldTargetId, setTempHoldTargetId] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    if (editingAccount) {
-      setName(editingAccount.name);
-      setRole(editingAccount.role);
-      setParentId(editingAccount.parentId ?? "");
-      setBalanceInput(centsToInputValue(editingAccount.balanceCents));
-      setTempHoldNote(editingAccount.temporaryHoldNote ?? "");
-      setTempHoldTargetId(editingAccount.temporaryHoldTargetAccountId ?? "");
-    } else {
-      setName("");
-      setRole("daily_expense");
-      setParentId("");
-      setBalanceInput("0.00");
-      setTempHoldNote("");
-      setTempHoldTargetId("");
-    }
-    setError(null);
-  }, [open, editingAccount]);
-
-  const potentialParents = state.accounts.filter(
-    (a) => !a.archived && !a.parentId && a.id !== editingAccount?.id
-  );
-  const otherAccounts = state.accounts.filter(
-    (a) => !a.archived && a.id !== editingAccount?.id
-  );
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setError("Account or stash name is required.");
-      return;
-    }
-    const cents = parseAmountToCents(balanceInput);
-    if (cents === null) {
-      setError("Enter a valid numeric balance.");
-      return;
-    }
-
-    const payload = {
-      name: trimmed,
-      role,
-      parentId: parentId || null,
-      temporaryHoldNote: tempHoldNote.trim() || undefined,
-      temporaryHoldTargetAccountId: tempHoldTargetId || null,
-    };
-
-    const saved = editingAccount
-      ? updateAccount(editingAccount.id, payload)
-      : addAccount({ ...payload, balanceCents: cents });
-    const result =
-      saved.ok && editingAccount && !editingAccount.isGroup
-        ? reconcileAccount({
-            accountId: editingAccount.id,
-            actualBalanceCents: cents,
-          })
-        : saved;
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    onClose();
-  };
+  const { state } = useFinance();
+  // The list hands over a snapshot. Use the current version.
+  const account =
+    state.accounts.find((a) => a.id === editingAccount?.id) ?? null;
 
   return (
     <SheetModal
       open={open}
       onClose={onClose}
-      title={editingAccount ? "Edit Account" : "New Account or Stash"}
+      title={account ? account.name : "Add account"}
     >
-      {error && (
-        <div className="mb-4 rounded-xl bg-[var(--apple-red-subtle)] px-3.5 py-2.5 text-xs font-medium text-[var(--apple-red)]">
-          {error}
+      <div className="space-y-6">
+        {account && !account.isGroup && !account.archived && (
+          <Reconcile account={account} />
+        )}
+        {account?.archived ? (
+          <p className="text-sm text-[var(--apple-text-secondary)]">
+            This account is archived. Bring it back to use or edit it.
+          </p>
+        ) : (
+          <Details account={account} onClose={onClose} />
+        )}
+        {account && <Removal account={account} onClose={onClose} />}
+      </div>
+    </SheetModal>
+  );
+}
+
+function Reconcile({ account }: { account: Account }) {
+  const { reconcileAccount, deleteTransactions } = useFinance();
+  const { showToast } = useUndoToast();
+  const { money } = useFormat();
+  const [actual, setActual] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const actualCents = parseAmountToCents(actual);
+  const difference =
+    actualCents === null ? null : actualCents - account.balanceCents;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (actualCents === null) {
+      setError("Enter the balance your bank shows.");
+      return;
+    }
+    const result = reconcileAccount({
+      accountId: account.id,
+      actualBalanceCents: actualCents,
+    });
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setActual("");
+    const entry = result.value;
+    showToast({
+      message: entry
+        ? `${account.name} corrected to ${money(actualCents)}`
+        : `${account.name} already matches`,
+      onUndo: entry ? () => deleteTransactions([entry.id]) : undefined,
+    });
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      noValidate
+      className="space-y-3 rounded-2xl bg-[var(--apple-fill-subtle)] p-4"
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-xs font-medium text-[var(--apple-text-secondary)]">
+          Balance
+        </h3>
+        <Money cents={account.balanceCents} size="lg" />
+      </div>
+      <div className="flex items-start gap-2">
+        <MoneyField
+          className="min-w-0 flex-1"
+          label="What your bank shows"
+          value={actual}
+          error={error}
+          hint={
+            difference === null
+              ? "A difference is logged as a correction, so your history stays true."
+              : difference === 0
+                ? "It matches."
+                : `Logs a correction of ${difference > 0 ? "+" : "−"}${money(Math.abs(difference))}.`
+          }
+          onChange={(e) => {
+            setActual(e.target.value);
+            setError(null);
+          }}
+        />
+        <Button type="submit" variant="secondary" className="mt-5">
+          Reconcile
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Details({
+  account,
+  onClose,
+}: {
+  account: Account | null;
+  onClose: () => void;
+}) {
+  const { state, addAccount, updateAccount, deleteAccount } = useFinance();
+  const { showToast } = useUndoToast();
+  const { errors, setErrors, clearError } = useFieldErrors();
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [isGroup, setIsGroup] = useState(account?.isGroup ?? false);
+  const [name, setName] = useState(account?.name ?? "");
+  const [role, setRole] = useState<AccountRole>(
+    account?.role ?? "daily_expense"
+  );
+  const [parentId, setParentId] = useState(account?.parentId ?? "");
+  const [opening, setOpening] = useState("");
+  const [floor, setFloor] = useState(
+    account?.floorCents ? centsToInputValue(account.floorCents) : ""
+  );
+  const [holdNote, setHoldNote] = useState(account?.temporaryHoldNote ?? "");
+  const [holdTarget, setHoldTarget] = useState(
+    account?.temporaryHoldTargetAccountId ?? ""
+  );
+
+  const hasStashes = state.accounts.some((a) => a.parentId === account?.id);
+  const possibleParents = state.accounts.filter(
+    (a) => !a.parentId && !a.archived && a.id !== account?.id
+  );
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const openingCents = opening.trim() ? parseAmountToCents(opening) : 0;
+    const floorCents = floor.trim() ? parseAmountToCents(floor) : 0;
+    const found = {
+      name: name.trim() ? undefined : "Enter a name.",
+      opening:
+        openingCents === null ? "Enter an amount, or leave it blank." : undefined,
+      floor:
+        floorCents === null || floorCents < 0
+          ? "Enter an amount, or leave it blank."
+          : undefined,
+    };
+    setErrors(found);
+    if (found.name || found.opening || found.floor) return;
+
+    const patch: AccountPatch = isGroup
+      ? { name: name.trim() }
+      : {
+          name: name.trim(),
+          role,
+          parentId: parentId || null,
+          floorCents: floorCents || null,
+          temporaryHoldNote: holdNote.trim() || undefined,
+          temporaryHoldTargetAccountId: holdTarget || null,
+        };
+
+    if (account) {
+      const result = updateAccount(account.id, patch);
+      if (!result.ok) {
+        setFormError(result.error);
+        return;
+      }
+      showToast({
+        message: `Saved ${result.value.name}`,
+        onUndo: () =>
+          updateAccount(account.id, {
+            name: account.name,
+            role: account.role,
+            parentId: account.parentId,
+            floorCents: account.floorCents ?? null,
+            temporaryHoldNote: account.temporaryHoldNote,
+            temporaryHoldTargetAccountId:
+              account.temporaryHoldTargetAccountId ?? null,
+          }),
+      });
+    } else {
+      const result = addAccount({
+        role,
+        ...patch,
+        name: name.trim(),
+        balanceCents: openingCents ?? 0,
+        ...(isGroup ? { isGroup: true } : {}),
+      });
+      if (!result.ok) {
+        setFormError(result.error);
+        return;
+      }
+      showToast({
+        message: `Added ${result.value.name}`,
+        onUndo: () => deleteAccount(result.value.id),
+      });
+    }
+    onClose();
+  };
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <TextField
+        label="Name"
+        value={name}
+        error={errors.name}
+        autoFocus={!account}
+        onChange={(e) => {
+          setName(e.target.value);
+          clearError("name");
+        }}
+      />
+
+      {!account && (
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="text-sm">This is a bank with stashes</div>
+            <p className="text-xs text-[var(--apple-text-secondary)]">
+              It holds no money itself. Add its stashes as separate accounts.
+            </p>
+          </div>
+          <Switch
+            checked={isGroup}
+            onChange={setIsGroup}
+            label="This is a bank with stashes"
+          />
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-            Name
-          </label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g., Main Checking, Bills Pot, Emergency Stash"
-            className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
-            autoFocus
-          />
-        </div>
+      {!isGroup && (
+        <>
+          <SelectField
+            label="Role"
+            hint={ACCOUNT_ROLE_META[role].description}
+            value={role}
+            onChange={(e) => setRole(e.target.value as AccountRole)}
+          >
+            {Object.entries(ACCOUNT_ROLE_META).map(([value, meta]) => (
+              <option key={value} value={value}>
+                {meta.label}
+              </option>
+            ))}
+          </SelectField>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-              Role
-            </label>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as AccountRole)}
-              className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
-            >
-              {ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {ACCOUNT_ROLE_META[r].label}
-                </option>
-              ))}
-            </select>
-            <p className="mt-1 text-[11px] text-[var(--apple-text-secondary)]">
-              {ACCOUNT_ROLE_META[role].description}
-            </p>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-              Current Balance ({state.settings.currencySymbol})
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              value={balanceInput}
-              onChange={(e) => setBalanceInput(e.target.value)}
-              className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm font-medium tabular-nums focus:border-[var(--apple-blue)] focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {potentialParents.length > 0 && (
-          <div>
-            <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-              Parent Bank / Account (optional)
-            </label>
-            <select
+          {!hasStashes && possibleParents.length > 0 && (
+            <SelectField
+              label="Bank"
               value={parentId}
               onChange={(e) => setParentId(e.target.value)}
-              className="min-h-[42px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
             >
-              <option value="">None (top-level account)</option>
-              {potentialParents.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
+              <option value="">None, it stands alone</option>
+              {possibleParents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
                 </option>
               ))}
-            </select>
+            </SelectField>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {!account && (
+              <MoneyField
+                label="Balance today"
+                value={opening}
+                error={errors.opening}
+                onChange={(e) => {
+                  setOpening(e.target.value);
+                  clearError("opening");
+                }}
+              />
+            )}
+            <MoneyField
+              label="Protected floor"
+              hint="Optional. Money up to this amount never counts as spendable."
+              value={floor}
+              error={errors.floor}
+              onChange={(e) => {
+                setFloor(e.target.value);
+                clearError("floor");
+              }}
+            />
           </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <TextField
+              label="On hold"
+              hint="Optional. A reminder about money parked here."
+              value={holdNote}
+              onChange={(e) => setHoldNote(e.target.value)}
+            />
+            <AccountField
+              label="Held for"
+              placeholder="No account"
+              value={holdTarget}
+              onChange={(e) => setHoldTarget(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+
+      {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
+
+      <div className="flex justify-end gap-2">
+        <Button variant="plain" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit">{account ? "Save Changes" : "Add Account"}</Button>
+      </div>
+    </form>
+  );
+}
+
+function Removal({
+  account,
+  onClose,
+}: {
+  account: Account;
+  onClose: () => void;
+}) {
+  const { setAccountArchived, deleteAccount } = useFinance();
+  const { showToast } = useUndoToast();
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+
+  const setArchived = (archived: boolean) => {
+    const result = setAccountArchived(account.id, archived);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    showToast({
+      message: archived ? `Archived ${account.name}` : `${account.name} is back`,
+      onUndo: () => setAccountArchived(account.id, !archived),
+    });
+    onClose();
+  };
+
+  const handleDelete = () => {
+    const result = deleteAccount(account.id);
+    if (!result.ok) {
+      setError(result.error);
+      setConfirming(false);
+      return;
+    }
+    showToast({ message: `Deleted ${account.name}` });
+    onClose();
+  };
+
+  return (
+    <div className="space-y-3 border-t border-[var(--apple-divider)] pt-4">
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      <div className="flex flex-wrap items-center gap-2">
+        {confirming ? (
+          <>
+            <p className="mr-auto text-xs text-[var(--apple-text-secondary)]">
+              Rules that send money here are deleted too. This cannot be undone.
+            </p>
+            <Button size="sm" variant="plain" onClick={() => setConfirming(false)}>
+              Keep It
+            </Button>
+            <Button size="sm" variant="danger" onClick={handleDelete}>
+              Delete Account
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setArchived(!account.archived)}
+            >
+              {account.archived ? "Bring Back" : "Archive"}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => setConfirming(true)}
+            >
+              Delete
+            </Button>
+          </>
         )}
-
-        <div className="border-t border-[var(--apple-divider)] pt-4">
-          <label className="mb-1 block text-xs font-medium text-[var(--apple-text)]">
-            Temporary Hold Note (optional)
-          </label>
-          <p className="mb-2 text-[11px] text-[var(--apple-text-secondary)]">
-            Flag funds temporarily held here while a bank transfer is
-            unavailable.
-          </p>
-          <input
-            type="text"
-            value={tempHoldNote}
-            onChange={(e) => setTempHoldNote(e.target.value)}
-            placeholder="e.g., Holding 2,500 meant for Savings"
-            className="min-h-[40px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-xs focus:border-[var(--apple-blue)] focus:outline-none"
-          />
-          {otherAccounts.length > 0 && (
-            <select
-              value={tempHoldTargetId}
-              onChange={(e) => setTempHoldTargetId(e.target.value)}
-              className="mt-2 min-h-[40px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-xs focus:border-[var(--apple-blue)] focus:outline-none"
-            >
-              <option value="">Intended destination account (optional)</option>
-              {otherAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  Meant for: {acc.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--apple-divider)] pt-4">
-          {editingAccount ? (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const result = setAccountArchived(
-                    editingAccount.id,
-                    !editingAccount.archived
-                  );
-                  if (result.ok) onClose();
-                  else setError(result.error);
-                }}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--apple-fill-subtle)] px-3 text-xs font-medium text-[var(--apple-text)] transition active:scale-95"
-              >
-                <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {editingAccount.archived ? "Unarchive" : "Archive"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const result = deleteAccount(editingAccount.id);
-                  if (result.ok) onClose();
-                  else setError(result.error);
-                }}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--apple-red-subtle)] px-3 text-xs font-medium text-[var(--apple-red)] transition active:scale-95"
-              >
-                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Delete
-              </button>
-            </div>
-          ) : (
-            <div />
-          )}
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[40px] rounded-xl px-4 text-sm font-medium text-[var(--apple-text-secondary)] hover:bg-[var(--apple-hover)] active:scale-95"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="min-h-[40px] rounded-xl bg-[var(--apple-blue)] px-5 text-sm font-medium text-white hover:bg-[var(--apple-blue-hover)] active:scale-95"
-            >
-              {editingAccount ? "Save" : "Create"}
-            </button>
-          </div>
-        </div>
-      </form>
-    </SheetModal>
+      </div>
+    </div>
   );
 }

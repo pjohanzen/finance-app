@@ -3,7 +3,6 @@
 import React from "react";
 import {
   Check,
-  X,
   ArrowRight,
   MinusCircle,
   ArrowLeftRight,
@@ -13,6 +12,7 @@ import {
 import { ProposedAction } from "@/lib/ai/types";
 import { Money } from "@/components/ui/Money";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Button } from "@/components/ui/Button";
 
 export type ProposalStatus = "pending" | "confirmed" | "dismissed";
 
@@ -56,7 +56,7 @@ export function ActionProposalCard({
           moneySign: "none" as const,
           moneyTone: "default" as const,
           subtitle: `${action.name}${action.note ? ` · ${action.note}` : ""}`,
-          detail: action.status,
+          detail: action.status === "WAITING" ? "Waiting" : "Planned",
         };
       case "ADD_PENDING_INFLOW":
         return {
@@ -66,8 +66,8 @@ export function ActionProposalCard({
           moneyTone: "warning" as const,
           subtitle: `${action.source}${action.note ? ` · ${action.note}` : ""}`,
           detail: action.expectedDate
-            ? `ETA ${action.expectedDate} · WAITING ON EXTERNAL PARTY`
-            : "WAITING ON EXTERNAL PARTY",
+            ? `Expected ${action.expectedDate} · Waiting on external party`
+            : "Waiting on external party",
         };
     }
   })();
@@ -135,22 +135,16 @@ export function ActionProposalCard({
 
       {status === "pending" && (
         <div className="mt-3 flex items-center justify-end gap-2 border-t border-[var(--apple-divider)] pt-2.5">
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-[var(--apple-fill-subtle)] px-3 text-xs font-medium text-[var(--apple-text-secondary)] transition hover:text-[var(--apple-text)] active:scale-95"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <Button size="sm" variant="plain" onClick={onDismiss}>
             Dismiss
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            size="sm"
             onClick={onConfirm}
-            className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-[var(--apple-blue)] px-3.5 text-xs font-medium text-white transition hover:bg-[var(--apple-blue-hover)] active:scale-95"
+            icon={<Check className="h-4 w-4" strokeWidth={1.75} />}
           >
-            <Check className="h-3.5 w-3.5" strokeWidth={2} />
             Confirm
-          </button>
+          </Button>
         </div>
       )}
     </div>

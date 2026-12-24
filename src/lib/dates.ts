@@ -58,3 +58,24 @@ export function clampDayToMonth(
   const clamped = Math.min(Math.max(1, day), daysInMonth(year, monthIndex));
   return new Date(year, monthIndex, clamped);
 }
+
+/** "Dec 24", with the year added when it is not this year. Bad input comes back as it is. */
+export function formatDate(
+  iso: string,
+  locale: string,
+  options: { weekday?: boolean } = {}
+): string {
+  const date = parseISODate(iso);
+  if (!date) return iso;
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      ...(thisYear ? {} : { year: "numeric" }),
+      ...(options.weekday ? { weekday: "short" } : {}),
+    }).format(date);
+  } catch {
+    return iso;
+  }
+}

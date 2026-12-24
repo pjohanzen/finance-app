@@ -4,108 +4,109 @@ import {
   DEFAULT_GEMINI_MODEL,
   normalizeThinkingLevel,
 } from "@/lib/ai/provider";
-import { AIRequestPayload, MissingApiKeyError } from "@/lib/ai/types";
+import {
+  assistantAccess,
+  isAccessCodeValid,
+  MAX_REQUEST_CHARS,
+  parseAssistantRequest,
+} from "@/lib/ai/requestGuard";
+import { MissingApiKeyError } from "@/lib/ai/types";
 
-export async function GET() {
-  const configured = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
-  const thinkingLevel = normalizeThinkingLevel(
-    process.env.GEMINI_THINKING_LEVEL
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+function refuse(status: number, error: string, message: string) {
+  return NextResponse.json({ error, message }, { status });
+}
+
+const locked = () =>
+  refuse(
+    403,
+    "ACCESS_CODE_NOT_SET",
+    "The assistant is off on this deployment. Set ASSISTANT_ACCESS_CODE on the server to turn it on."
   );
-  return NextResponse.json({ configured, model, thinkingLevel });
+
+const missingKey = () =>
+  NextResponse.json(
+    {
+      error: "MISSING_API_KEY",
+      configured: false,
+      message:
+        "GEMINI_API_KEY is not set on the server. Add it and restart to turn on the assistant.",
+    },
+    { status: 503 }
+  );
+
+/** Tells the drawer what it needs before the first message. Never includes the key. */
+export async function GET() {
+  return NextResponse.json({
+    configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    access: assistantAccess(),
+    model: process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+    thinkingLevel: normalizeThinkingLevel(process.env.GEMINI_THINKING_LEVEL),
+  });
 }
 
 export async function POST(request: Request) {
+  // Another website can only send JSON here after a preflight, which fails.
+  if (!request.headers.get("content-type")?.includes("application/json")) {
+    return refuse(415, "INVALID_REQUEST", "Send JSON.");
+  }
+  if (assistantAccess() === "locked") return locked();
+
+  let body: unknown;
   try {
-    const provider = createAIProvider();
-    const body = (await request.json()) as Partial<AIRequestPayload>;
-
-    if (
-      !body ||
-      !Array.isArray(body.messages) ||
-      body.messages.length === 0 ||
-      !body.snapshot
-    ) {
-      return NextResponse.json(
-        {
-          error: "INVALID_REQUEST",
-          message: "Expected messages array and finance snapshot.",
-        },
-        { status: 400 }
+    const text = await request.text();
+    if (text.length > MAX_REQUEST_CHARS) {
+      return refuse(
+        413,
+        "REQUEST_TOO_LARGE",
+        "That is too much for one message. Clear the conversation and try a shorter one."
       );
     }
+    body = JSON.parse(text);
+  } catch {
+    return refuse(400, "INVALID_REQUEST", "The request is not valid JSON.");
+  }
 
-    const sanitizedMessages = body.messages
-      .filter(
-        (m) =>
-          m &&
-          (m.role === "user" || m.role === "assistant") &&
-          typeof m.content === "string" &&
-          m.content.trim().length > 0
-      )
-      .slice(-20)
-      .map((m) => ({
-        role: m.role,
-        content: m.content.trim().slice(0, 4000),
-      }));
+  if (
+    assistantAccess() === "code" &&
+    !isAccessCodeValid((body as { accessCode?: unknown } | null)?.accessCode)
+  ) {
+    return refuse(401, "WRONG_ACCESS_CODE", "That access code is not right.");
+  }
 
-    if (sanitizedMessages.length === 0) {
-      return NextResponse.json(
-        {
-          error: "INVALID_REQUEST",
-          message: "No valid user message provided.",
-        },
-        { status: 400 }
-      );
-    }
+  const payload = parseAssistantRequest(body);
+  if (!payload) {
+    return refuse(
+      400,
+      "INVALID_REQUEST",
+      "Expected a message and a finance snapshot."
+    );
+  }
 
-    const result = await provider.generateReply({
-      messages: sanitizedMessages,
-      snapshot: body.snapshot,
-    });
-
-    return NextResponse.json(result);
+  try {
+    return NextResponse.json(await createAIProvider().generateReply(payload));
   } catch (err) {
-    if (err instanceof MissingApiKeyError) {
-      return NextResponse.json(
-        {
-          error: "MISSING_API_KEY",
-          configured: false,
-          message:
-            "GEMINI_API_KEY is not configured. Add it to .env.local and restart the dev server to enable your Gemini assistant.",
-        },
-        { status: 503 }
+    if (err instanceof MissingApiKeyError) return missingKey();
+
+    const status = (err as { status?: unknown } | null)?.status;
+    const detail = err instanceof Error ? err.message : String(err);
+    if (status === 429 || /rate.?limit|quota|resource_exhausted/i.test(detail)) {
+      return refuse(
+        429,
+        "RATE_LIMITED",
+        "Gemini's usage limit is reached. Wait a minute and try again."
       );
     }
-
-    const errStatus =
-      typeof (err as { status?: unknown })?.status === "number"
-        ? (err as { status: number }).status
-        : null;
-    const message =
-      err instanceof Error ? err.message : "Assistant request failed.";
-
-    if (
-      errStatus === 429 ||
-      message.includes("429") ||
-      /rate.?limit|quota|resource_exhausted/i.test(message)
-    ) {
-      return NextResponse.json(
-        {
-          error: "RATE_LIMITED",
-          message:
-            "Gemini free-tier rate limit reached. Wait a few seconds and try again.",
-        },
-        { status: 429 }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        error: "PROVIDER_ERROR",
-        message,
-      },
-      { status: 502 }
+    // The provider's text can name internals, so it goes to the server log only.
+    console.error("Assistant request failed:", status ?? "", detail);
+    return refuse(
+      502,
+      "PROVIDER_ERROR",
+      status === 400 || status === 401 || status === 403
+        ? "Gemini refused the request. Check the API key and model name on the server."
+        : "Gemini did not answer. Try again in a moment."
     );
   }
 }

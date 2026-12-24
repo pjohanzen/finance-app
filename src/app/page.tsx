@@ -1,6 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   LayoutDashboard,
   Split,
@@ -20,34 +25,20 @@ import { BillsAndAutomationView } from "@/components/BillsAndAutomationView";
 import { SettingsModal } from "@/components/SettingsModal";
 import { QuickLogSheet, QuickLogMode } from "@/components/QuickLogSheet";
 import { AssistantDrawer } from "@/components/ai/AssistantDrawer";
+import { DataSafetyBanners } from "@/components/shell/DataSafetyBanners";
+import { LoadingScreen } from "@/components/shell/LoadingScreen";
+import { Button, IconButton } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
-type NavTab = "dashboard" | "router" | "ledger" | "planned" | "bills";
-
-const NAV_ITEMS: Array<{
-  id: NavTab;
-  label: string;
-  shortLabel: string;
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-}> = [
+const NAV_ITEMS = [
   {
     id: "dashboard",
     label: "Dashboard",
     shortLabel: "Summary",
     icon: LayoutDashboard,
   },
-  {
-    id: "router",
-    label: "Payday Router",
-    shortLabel: "Payday",
-    icon: Split,
-  },
-  {
-    id: "ledger",
-    label: "Ledger",
-    shortLabel: "Ledger",
-    icon: BookOpen,
-  },
+  { id: "router", label: "Payday Router", shortLabel: "Payday", icon: Split },
+  { id: "ledger", label: "Ledger", shortLabel: "Ledger", icon: BookOpen },
   {
     id: "planned",
     label: "Planned & Inflows",
@@ -56,265 +47,272 @@ const NAV_ITEMS: Array<{
   },
   {
     id: "bills",
-    label: "Bills & Automation",
+    label: "Bills & Subscriptions",
     shortLabel: "Bills",
     icon: Receipt,
   },
-];
+] as const;
+
+/** The view lives in the address (#ledger), so reload and Back work. */
+function useHashView() {
+  const id = useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("hashchange", onChange);
+      return () => window.removeEventListener("hashchange", onChange);
+    },
+    () => window.location.hash.slice(1),
+    () => ""
+  );
+  return NAV_ITEMS.find((n) => n.id === id) ?? NAV_ITEMS[0];
+}
+
+function navigate(view: string) {
+  window.location.hash = view;
+}
+
+function isTyping(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+  );
+}
 
 export default function HomePage() {
   const { state, hydrated, updateSettings } = useFinance();
-  const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const activeNav = useHashView();
+  const activeId = activeNav.id;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickLogMode, setQuickLogMode] = useState<QuickLogMode>("expense");
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shownView = useRef(activeId);
 
   const openQuickLog = (mode: QuickLogMode = "expense") => {
     setQuickLogMode(mode);
     setQuickLogOpen(true);
   };
 
-  // Global 'N' shortcut (QuickLog) and 'Cmd+K' / 'Ctrl+K' shortcut (Gemini Assistant)
+  // A new view starts at its top, with keyboard and screen reader focus on its title.
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+    document.title = `${activeNav.label} · Payday Router`;
+    if (shownView.current === activeId) return;
+    shownView.current = activeId;
+    window.scrollTo(0, 0);
+    headingRef.current?.focus({ preventScroll: true });
+  }, [activeId, activeNav.label]);
+
+  // Ask the browser not to clear this site's storage once there is data to lose.
+  const hasData = state.accounts.length > 0;
+  useEffect(() => {
+    if (hasData) void navigator.storage?.persist?.();
+  }, [hasData]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && key === "k") {
         e.preventDefault();
-        setAssistantOpen((prev) => !prev);
+        setAssistantOpen((open) => !open);
         return;
       }
-
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key !== "n" && e.key !== "N") return;
-      if (settingsOpen || quickLogOpen || assistantOpen) return;
-
-      const target = e.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (
-          tag === "INPUT" ||
-          tag === "TEXTAREA" ||
-          tag === "SELECT" ||
-          target.isContentEditable
-        ) {
-          return;
-        }
-      }
-
+      if (key !== "n" || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (isTyping(e.target) || document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
-      openQuickLog("expense");
+      openQuickLog();
     };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [settingsOpen, quickLogOpen, assistantOpen]);
-
-  const handleNavigate = (tab: string) => {
-    if (
-      tab === "dashboard" ||
-      tab === "router" ||
-      tab === "ledger" ||
-      tab === "planned" ||
-      tab === "bills"
-    ) {
-      setActiveTab(tab);
-    }
-  };
-
-  const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+  const sidebarRow =
+    "flex min-h-[38px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition active:scale-[0.98]";
+  const sidebarIdle =
+    "text-[var(--apple-text-secondary)] hover:bg-[var(--apple-hover)] hover:text-[var(--apple-text)]";
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--apple-canvas)] text-[var(--apple-text)] md:flex-row">
-      {/* Desktop macOS Translucent Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between border-r border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-3 py-5 backdrop-blur-xl backdrop-saturate-180 md:flex">
+    <div className="flex min-h-dvh flex-col md:flex-row">
+      <a
+        href="#content"
+        onClick={(e) => {
+          e.preventDefault();
+          headingRef.current?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[var(--apple-surface)] focus:px-4 focus:py-2 focus:text-sm focus:font-medium"
+      >
+        Skip to content
+      </a>
+
+      {/* Sidebar from md up */}
+      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col justify-between overflow-y-auto border-r border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-3 py-5 backdrop-blur-xl backdrop-saturate-180 md:flex">
         <div className="space-y-6">
-          <div className="flex items-center justify-between px-2.5">
-            <div>
-              <div className="text-[15px] font-semibold tracking-tight text-[var(--apple-text)]">
-                Payday Router
-              </div>
-              <div className="text-[11px] text-[var(--apple-text-secondary)]">
-                Local-First Finance
-              </div>
+          <div className="px-3">
+            <div className="text-[15px] font-semibold tracking-tight">
+              Payday Router
+            </div>
+            <div className="text-[11px] text-[var(--apple-text-secondary)]">
+              Saved in this browser only
             </div>
           </div>
 
-          <div className="space-y-2 px-1">
-            <button
-              onClick={() => openQuickLog("expense")}
-              className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--apple-blue)] px-3 text-[13px] font-medium text-white transition hover:bg-[var(--apple-blue-hover)] active:scale-[0.98]"
-              title="Quick log expense or transfer (Shortcut: N)"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2} />
-              <span>Log Entry</span>
-              <kbd className="ml-1 rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px]">
+          <div className="space-y-2">
+            <Button className="w-full" onClick={() => openQuickLog()}>
+              <Plus className="h-4 w-4" strokeWidth={2} aria-hidden />
+              Log Entry
+              <kbd
+                aria-hidden
+                className="ml-1 rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px]"
+              >
                 N
               </kbd>
-            </button>
+            </Button>
             <button
+              type="button"
               onClick={() => setAssistantOpen(true)}
-              className="flex min-h-[36px] w-full items-center justify-between rounded-xl bg-[var(--apple-fill-subtle)] px-3 text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-fill)] active:scale-[0.98]"
-              title="Open Gemini AI Assistant (Cmd+K / Ctrl+K)"
+              className={`${sidebarRow} ${sidebarIdle}`}
             >
-              <span className="inline-flex items-center gap-1.5">
-                <Sparkles
-                  className="h-3.5 w-3.5 text-[var(--apple-blue)]"
-                  strokeWidth={1.75}
-                />
-                <span>Ask Gemini</span>
-              </span>
-              <kbd className="rounded bg-[var(--apple-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--apple-text-secondary)]">
+              <Sparkles className="h-[17px] w-[17px]" strokeWidth={1.75} />
+              Assistant
+              <kbd aria-hidden className="ml-auto font-mono text-[10px]">
                 ⌘K
               </kbd>
             </button>
           </div>
 
-          <nav className="space-y-0.5">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition active:scale-[0.98] ${
-                    active
-                      ? "bg-[var(--apple-blue-subtle)] text-[var(--apple-blue)]"
-                      : "text-[var(--apple-text-secondary)] hover:bg-[var(--apple-hover)] hover:text-[var(--apple-text)]"
-                  }`}
-                >
-                  <Icon className="h-[17px] w-[17px] shrink-0" strokeWidth={1.75} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+          <nav aria-label="Main" className="space-y-0.5">
+            {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+              <a
+                key={id}
+                href={`#${id}`}
+                aria-current={id === activeId ? "page" : undefined}
+                className={`${sidebarRow} ${
+                  id === activeId
+                    ? "bg-[var(--apple-blue-subtle)] text-[var(--apple-blue-text)]"
+                    : sidebarIdle
+                }`}
+              >
+                <Icon className="h-[17px] w-[17px] shrink-0" strokeWidth={1.75} />
+                {label}
+              </a>
+            ))}
           </nav>
         </div>
 
-        <div className="space-y-3 border-t border-[var(--apple-divider)] pt-4">
+        <div className="mt-6 space-y-3 border-t border-[var(--apple-divider)] pt-4">
           <SegmentedControl
             layoutId="desktop-theme-toggle"
             label="Theme"
             size="sm"
             fullWidth
             value={state.settings.theme}
-            onChange={(val) => updateSettings({ theme: val })}
+            onChange={(theme) => updateSettings({ theme })}
             options={[
               { value: "light", label: "Light" },
               { value: "dark", label: "Dark" },
             ]}
           />
           <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex min-h-[38px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-[var(--apple-text-secondary)] transition hover:bg-[var(--apple-hover)] hover:text-[var(--apple-text)] active:scale-[0.98]"
+            className={`${sidebarRow} ${sidebarIdle}`}
           >
             <Settings className="h-[17px] w-[17px] shrink-0" strokeWidth={1.75} />
-            <span>Settings &amp; Backup</span>
+            Settings &amp; Backup
           </button>
         </div>
       </aside>
 
-      {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Sticky Translucent Top Navigation Bar (Mobile + Compact Desktop) */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-4 backdrop-blur-xl backdrop-saturate-180 md:hidden">
-          <span className="text-[15px] font-semibold tracking-tight text-[var(--apple-text)]">
-            {activeNav.label}
+        {/* Top bar on phones. The page title sits below it. */}
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] pb-1.5 pl-4 pr-2 pt-[max(0.375rem,env(safe-area-inset-top))] backdrop-blur-xl backdrop-saturate-180 md:hidden">
+          <span className="text-[15px] font-semibold tracking-tight">
+            Payday Router
           </span>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setAssistantOpen(true)}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--apple-blue-subtle)] text-[var(--apple-blue)] active:scale-95"
-              aria-label="Open Gemini Assistant"
-            >
-              <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-            <button
-              onClick={() => openQuickLog("expense")}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-[var(--apple-blue)] px-3 text-xs font-medium text-white transition active:scale-95"
-              aria-label="Log expense or transfer"
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-              <span>Log</span>
-            </button>
-            <button
+          <div className="flex items-center">
+            <IconButton
+              label="Open settings"
               onClick={() => setSettingsOpen(true)}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--apple-fill-subtle)] text-[var(--apple-text-secondary)] active:scale-95"
-              aria-label="Open settings"
             >
-              <Settings className="h-4 w-4" strokeWidth={1.75} />
-            </button>
+              <Settings className="h-5 w-5" strokeWidth={1.75} />
+            </IconButton>
+            <IconButton
+              label="Open assistant"
+              onClick={() => setAssistantOpen(true)}
+            >
+              <Sparkles className="h-5 w-5" strokeWidth={1.75} />
+            </IconButton>
+            <IconButton
+              label="Log entry"
+              onClick={() => openQuickLog()}
+              className="!text-[var(--apple-blue-text)]"
+            >
+              <Plus className="h-6 w-6" strokeWidth={2} />
+            </IconButton>
           </div>
         </header>
 
-        {/* Main Scrollable Content */}
-        <main className="flex-1 px-4 py-6 pb-28 sm:px-6 lg:px-10 md:py-8 md:pb-12">
+        <main className="flex-1 px-4 py-6 pb-28 sm:px-6 md:py-8 md:pb-12 lg:px-10">
           <div className="mx-auto max-w-4xl">
-            {/* Apple Large View Title */}
-            <div className="mb-6 flex items-end justify-between gap-4">
-              <h1 className="text-2xl font-semibold tracking-[-0.025em] text-[var(--apple-text)] sm:text-[30px]">
-                {activeNav.label}
-              </h1>
-              <div className="hidden md:block">
-                {activeTab !== "dashboard" && (
-                  <button
-                    onClick={() => openQuickLog("expense")}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--apple-fill-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-fill)] active:scale-[0.98]"
-                  >
-                    <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                    <span>Quick Log</span>
-                  </button>
-                )}
-              </div>
-            </div>
+            <h1
+              id="content"
+              ref={headingRef}
+              tabIndex={-1}
+              className="mb-6 text-2xl font-semibold tracking-[-0.025em] !outline-none sm:text-[30px]"
+            >
+              {activeNav.label}
+            </h1>
 
             {!hydrated ? (
-              <div className="py-20 text-center text-sm text-[var(--apple-text-secondary)]">
-                Loading workspace...
-              </div>
+              <LoadingScreen />
             ) : (
               <>
-                {activeTab === "dashboard" && (
+                <DataSafetyBanners />
+                {activeId === "dashboard" && (
                   <DashboardView
-                    onNavigate={handleNavigate}
+                    onNavigate={navigate}
                     onOpenSettings={() => setSettingsOpen(true)}
                     onOpenQuickLog={openQuickLog}
                   />
                 )}
-                {activeTab === "router" && (
-                  <PaydayRouterView onNavigate={handleNavigate} />
+                {activeId === "router" && (
+                  <PaydayRouterView onNavigate={navigate} />
                 )}
-                {activeTab === "ledger" && (
+                {activeId === "ledger" && (
                   <LedgerView onOpenQuickLog={openQuickLog} />
                 )}
-                {activeTab === "planned" && <PlannedAndInflowsView />}
-                {activeTab === "bills" && <BillsAndAutomationView />}
+                {activeId === "planned" && <PlannedAndInflowsView />}
+                {activeId === "bills" && <BillsAndAutomationView />}
               </>
             )}
           </div>
         </main>
       </div>
 
-      {/* Native iOS-style Translucent Bottom Tab Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl backdrop-saturate-180 md:hidden">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[10px] font-medium transition active:scale-95 ${
-                active
-                  ? "text-[var(--apple-blue)]"
-                  : "text-[var(--apple-text-secondary)]"
-              }`}
-            >
-              <Icon className="h-5 w-5" strokeWidth={active ? 2 : 1.6} />
-              <span>{item.shortLabel}</span>
-            </button>
-          );
-        })}
+      {/* Tab bar on phones */}
+      <nav
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl backdrop-saturate-180 md:hidden"
+      >
+        {NAV_ITEMS.map(({ id, shortLabel, icon: Icon }) => (
+          <a
+            key={id}
+            href={`#${id}`}
+            aria-current={id === activeId ? "page" : undefined}
+            className={`flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[10px] font-medium transition active:scale-95 ${
+              id === activeId
+                ? "text-[var(--apple-blue-text)]"
+                : "text-[var(--apple-text-secondary)]"
+            }`}
+          >
+            <Icon
+              className="h-5 w-5"
+              strokeWidth={id === activeId ? 2 : 1.6}
+              aria-hidden
+            />
+            {shortLabel}
+          </a>
+        ))}
       </nav>
 
       <QuickLogSheet
@@ -322,12 +320,10 @@ export default function HomePage() {
         initialMode={quickLogMode}
         onClose={() => setQuickLogOpen(false)}
       />
-
       <AssistantDrawer
         open={assistantOpen}
         onClose={() => setAssistantOpen(false)}
       />
-
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

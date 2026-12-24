@@ -1,111 +1,71 @@
 "use client";
 
-import React from "react";
-import { ChevronRight, CheckCircle2 } from "lucide-react";
-import { useFinance } from "@/context/FinanceContext";
+import React, { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { StarterSetupSheet } from "@/components/onboarding/StarterSetupSheet";
 import { GroupedList, GroupedRow } from "@/components/ui/GroupedList";
 
 interface OnboardingGuideProps {
   onAddAccount: () => void;
-  onGoToSchedule: () => void;
   onOpenImport: () => void;
 }
 
+/** First screen of an empty workspace. */
 export function OnboardingGuide({
   onAddAccount,
-  onGoToSchedule,
   onOpenImport,
 }: OnboardingGuideProps) {
-  const { state } = useFinance();
+  const [starterOpen, setStarterOpen] = useState(false);
 
-  const hasAccounts = state.accounts.length > 0;
-  const hasSchedule = state.paySchedule.cutoffs.length > 0;
-  const hasBills = state.bills.length > 0;
-
-  const steps = [
+  const choices = [
     {
-      num: "1",
-      title: "Add your accounts & stashes",
+      title: "Use the 3-bank layout",
       description:
-        "Create your banks or sub-stashes and assign roles like Payroll Source, Daily Expense, Bills, Savings, or Wants.",
-      done: hasAccounts,
-      onAction: onAddAccount,
+        "MariBank for savings, GoTyme for goals and bills, UnionBank for daily spending. Comes with the 1st and 16th cutoffs and pay-yourself-first rules.",
+      onClick: () => setStarterOpen(true),
     },
     {
-      num: "2",
-      title: "Set your pay schedule & rules",
-      description:
-        "Configure your monthly cutoff dates, payout delay buffer, and default routing rules.",
-      done: hasSchedule,
-      onAction: onGoToSchedule,
+      title: "Build your own",
+      description: "Add accounts one by one, then set cutoffs, rules, and bills.",
+      onClick: onAddAccount,
     },
     {
-      num: "3",
-      title: "Add recurring bills",
-      description:
-        "Assign bills and installments to cutoff waves for automatic payday routing.",
-      done: hasBills,
-      onAction: onGoToSchedule,
+      title: "Restore a backup",
+      description: "Continue from a file you exported earlier.",
+      onClick: onOpenImport,
     },
   ];
 
   return (
-    <div className="mx-auto max-w-xl space-y-5 py-2">
-      <div className="px-1">
-        <p className="text-sm text-[var(--apple-text-secondary)]">
-          Your workspace starts completely empty and stays private in your
-          browser. Follow these three steps to get started.
-        </p>
-      </div>
-
-      <GroupedList
-        title="Getting Started"
-        footer="Zero pre-loaded accounts, bills, or transactions. All data is stored locally."
-      >
-        {steps.map((step) => (
-          <GroupedRow key={step.num} onClick={step.onAction}>
-            <div className="flex items-start gap-3.5 py-0.5">
-              {step.done ? (
-                <CheckCircle2
-                  className="mt-0.5 h-5 w-5 shrink-0 text-[var(--apple-green)]"
-                  strokeWidth={2}
-                />
-              ) : (
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--apple-blue-subtle)] text-xs font-semibold text-[var(--apple-blue)]">
-                  {step.num}
-                </span>
-              )}
-              <div>
-                <div className="text-[15px] font-medium text-[var(--apple-text)]">
-                  {step.title}
-                </div>
-                <p className="mt-0.5 text-xs leading-relaxed text-[var(--apple-text-secondary)]">
-                  {step.description}
-                </p>
-              </div>
-            </div>
+    <div className="max-w-xl">
+      <p className="mb-5 text-sm text-[var(--apple-text-secondary)]">
+        Nothing is filled in for you. Choose how to start; you can change
+        everything later.
+      </p>
+      <GroupedList footer="Everything you enter stays in this browser. Export a backup from Settings now and then.">
+        {choices.map((choice) => (
+          <GroupedRow key={choice.title} onClick={choice.onClick}>
+            <span className="min-w-0 py-1">
+              <span className="block text-[15px] font-medium text-[var(--apple-text)]">
+                {choice.title}
+              </span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-[var(--apple-text-secondary)]">
+                {choice.description}
+              </span>
+            </span>
             <ChevronRight
               className="h-4 w-4 shrink-0 text-[var(--apple-text-secondary)]"
               strokeWidth={2}
+              aria-hidden
             />
           </GroupedRow>
         ))}
       </GroupedList>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-        <button
-          onClick={onAddAccount}
-          className="min-h-[42px] rounded-xl bg-[var(--apple-blue)] px-5 text-sm font-medium text-white transition hover:bg-[var(--apple-blue-hover)] active:scale-[0.98]"
-        >
-          Add First Account
-        </button>
-        <button
-          onClick={onOpenImport}
-          className="text-sm font-medium text-[var(--apple-blue)] transition hover:opacity-80"
-        >
-          Restore from JSON backup
-        </button>
-      </div>
+      <StarterSetupSheet
+        open={starterOpen}
+        onClose={() => setStarterOpen(false)}
+      />
     </div>
   );
 }

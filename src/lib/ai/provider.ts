@@ -10,6 +10,8 @@ import { validateProposedActions } from "@/lib/ai/contextBuilder";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_GEMINI_THINKING_LEVEL = "MEDIUM" as const;
+/** Just under the route's own limit, so the user gets a message and not a dropped request. */
+const REQUEST_TIMEOUT_MS = 55_000;
 
 export type SupportedThinkingLevel = "LOW" | "MEDIUM" | "HIGH" | "XHIGH";
 
@@ -130,7 +132,10 @@ export class GeminiAIProvider implements AIProvider {
   }
 
   async generateReply(payload: AIRequestPayload): Promise<AIAssistantResponse> {
-    const ai = new GoogleGenAI({ apiKey: this.apiKey });
+    const ai = new GoogleGenAI({
+      apiKey: this.apiKey,
+      httpOptions: { timeout: REQUEST_TIMEOUT_MS },
+    });
 
     const contents = payload.messages.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",

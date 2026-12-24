@@ -1,12 +1,19 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Download, Upload, RotateCcw, Check, Copy } from "lucide-react";
+import { Copy, Download, RotateCcw, Upload } from "lucide-react";
 import { useFinance } from "@/context/FinanceContext";
+import { useUndoToast } from "@/context/UndoToastContext";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
+import { downloadFile } from "@/lib/download";
+import { PRE_MIGRATION_KEY, UNREADABLE_KEY } from "@/lib/storage";
 import { DEFAULT_EMAIL_REGEX } from "@/types/finance";
-import { SheetModal } from "@/components/ui/SheetModal";
+import { Button } from "@/components/ui/Button";
+import { AlertTone, InlineAlert } from "@/components/ui/Feedback";
+import { MoneyField, TextField } from "@/components/ui/Field";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { SheetModal } from "@/components/ui/SheetModal";
+import { useFieldErrors } from "@/components/ui/useFieldErrors";
 
 interface SettingsModalProps {
   open: boolean;
@@ -14,327 +21,386 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
-  const {
-    state,
-    updateSettings,
-    exportStateJson,
-    importStateJson,
-    resetAllData,
-  } = useFinance();
-
-  const [currencySymbol, setCurrencySymbol] = useState(
-    state.settings.currencySymbol
-  );
-  const [locale, setLocale] = useState(state.settings.locale);
-  const [minPaceInput, setMinPaceInput] = useState(
-    centsToInputValue(state.settings.minDailyPaceCents)
-  );
-  const [regexInput, setRegexInput] = useState(
-    state.settings.emailRegexPattern
-  );
-  const [importText, setImportText] = useState("");
-  const [statusMsg, setStatusMsg] = useState<{
-    type: "ok" | "err";
-    text: string;
-  } | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleSaveSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    const minCents = parseAmountToCents(minPaceInput);
-    updateSettings({
-      currencySymbol: currencySymbol.trim() || "₱",
-      locale: locale.trim() || "en-PH",
-      minDailyPaceCents: Math.max(0, minCents ?? 0),
-      emailRegexPattern: regexInput.trim() || DEFAULT_EMAIL_REGEX,
-    });
-    setStatusMsg({ type: "ok", text: "Preferences saved." });
-  };
-
-  const handleDownloadJson = () => {
-    const json = exportStateJson();
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `payday-router-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusMsg({ type: "ok", text: "JSON backup downloaded." });
-  };
-
-  const handleCopyJson = async () => {
-    try {
-      await navigator.clipboard.writeText(exportStateJson());
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setStatusMsg({ type: "err", text: "Could not copy to clipboard." });
-    }
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = String(reader.result ?? "");
-      const res = importStateJson(content);
-      if (res.ok) {
-        setStatusMsg({ type: "ok", text: "Backup restored successfully." });
-        setImportText("");
-      } else {
-        setStatusMsg({ type: "err", text: res.error ?? "Import failed." });
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
-  };
-
-  const handleImportPaste = () => {
-    if (!importText.trim()) return;
-    const res = importStateJson(importText);
-    if (res.ok) {
-      setStatusMsg({ type: "ok", text: "Backup restored successfully." });
-      setImportText("");
-    } else {
-      setStatusMsg({ type: "err", text: res.error ?? "Import failed." });
-    }
-  };
-
-  const handleReset = () => {
-    resetAllData();
-    setConfirmReset(false);
-    setStatusMsg({ type: "ok", text: "All local data wiped to blank state." });
-  };
-
   return (
     <SheetModal
       open={open}
       onClose={onClose}
-      title="Settings & Data"
-      subtitle={`Local browser storage · Schema v${state.schemaVersion}`}
+      title="Settings & Backup"
       maxWidthClass="sm:max-w-xl"
     >
-      <div className="space-y-5">
-        {statusMsg && (
-          <div
-            className={`rounded-xl px-3.5 py-2.5 text-xs font-medium ${
-              statusMsg.type === "ok"
-                ? "bg-[var(--apple-green-subtle)] text-[var(--apple-green)]"
-                : "bg-[var(--apple-red-subtle)] text-[var(--apple-red)]"
-            }`}
-          >
-            {statusMsg.text}
-          </div>
-        )}
-
-        {/* Appearance */}
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <div className="text-sm font-medium text-[var(--apple-text)]">
-              Appearance
-            </div>
-            <div className="text-xs text-[var(--apple-text-secondary)]">
-              Switch between Light and Dark mode
-            </div>
-          </div>
-          <SegmentedControl
-            layoutId="settings-theme-toggle"
-            label="Theme"
-            size="sm"
-            value={state.settings.theme}
-            onChange={(val) => updateSettings({ theme: val })}
-            options={[
-              { value: "light", label: "Light" },
-              { value: "dark", label: "Dark" },
-            ]}
-          />
-        </div>
-
-        <div className="border-t border-[var(--apple-divider)]" />
-
-        <form onSubmit={handleSaveSettings} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                Currency Symbol
-              </label>
-              <input
-                type="text"
-                value={currencySymbol}
-                onChange={(e) => setCurrencySymbol(e.target.value)}
-                placeholder="₱"
-                className="min-h-[40px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                Number Locale
-              </label>
-              <input
-                type="text"
-                value={locale}
-                onChange={(e) => setLocale(e.target.value)}
-                placeholder="en-PH"
-                className="min-h-[40px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm focus:border-[var(--apple-blue)] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[var(--apple-text-secondary)]">
-                Min Daily Guardrail
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={minPaceInput}
-                onChange={(e) => setMinPaceInput(e.target.value)}
-                className="min-h-[40px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 text-sm tabular-nums focus:border-[var(--apple-blue)] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs text-[var(--apple-text-secondary)]">
-                Payroll Email Amount Regex
-              </label>
-              <button
-                type="button"
-                onClick={() => setRegexInput(DEFAULT_EMAIL_REGEX)}
-                className="text-xs font-medium text-[var(--apple-blue)] hover:opacity-80"
-              >
-                Reset default
-              </button>
-            </div>
-            <input
-              type="text"
-              value={regexInput}
-              onChange={(e) => setRegexInput(e.target.value)}
-              className="min-h-[40px] w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] px-3 font-mono text-xs focus:border-[var(--apple-blue)] focus:outline-none"
-            />
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              className="min-h-[38px] rounded-xl bg-[var(--apple-blue)] px-4 text-xs font-medium text-white hover:bg-[var(--apple-blue-hover)] active:scale-95"
-            >
-              Save Preferences
-            </button>
-          </div>
-        </form>
-
-        <div className="border-t border-[var(--apple-divider)]" />
-
-        <div className="space-y-3">
-          <h3 className="text-xs font-medium uppercase tracking-wider text-[var(--apple-text-secondary)]">
-            JSON Backup &amp; Restore
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleDownloadJson}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--apple-fill-subtle)] px-3.5 text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-fill)] active:scale-95"
-            >
-              <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Export JSON
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyJson}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--apple-fill-subtle)] px-3.5 text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-fill)] active:scale-95"
-            >
-              {copied ? (
-                <Check
-                  className="h-3.5 w-3.5 text-[var(--apple-green)]"
-                  strokeWidth={2}
-                />
-              ) : (
-                <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-              )}
-              {copied ? "Copied" : "Copy JSON"}
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--apple-fill-subtle)] px-3.5 text-xs font-medium text-[var(--apple-text)] transition hover:bg-[var(--apple-fill)] active:scale-95"
-            >
-              <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Import File
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleFileUpload}
-              className="hidden"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <textarea
-              rows={3}
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              placeholder='Or paste exported JSON here: {"schemaVersion": 1, ...}'
-              className="w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] p-3 font-mono text-xs focus:border-[var(--apple-blue)] focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={handleImportPaste}
-              disabled={!importText.trim()}
-              className="min-h-[36px] rounded-xl bg-[var(--apple-fill-subtle)] px-3.5 text-xs font-medium text-[var(--apple-text)] disabled:opacity-40"
-            >
-              Import Pasted JSON
-            </button>
-          </div>
-        </div>
-
-        <div className="border-t border-[var(--apple-divider)]" />
-
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="text-sm font-medium text-[var(--apple-red)]">
-              Reset All Data
-            </div>
-            <p className="text-xs text-[var(--apple-text-secondary)]">
-              Wipes accounts, bills, rules, transactions, and inflows back to
-              blank.
-            </p>
-          </div>
-          {!confirmReset ? (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--apple-red-subtle)] px-3.5 text-xs font-medium text-[var(--apple-red)] transition active:scale-95"
-            >
-              <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Reset App
-            </button>
-          ) : (
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={handleReset}
-                className="min-h-[36px] rounded-xl bg-[var(--apple-red)] px-3.5 text-xs font-medium text-white active:scale-95"
-              >
-                Confirm Wipe
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="min-h-[36px] rounded-xl bg-[var(--apple-fill-subtle)] px-3 text-xs font-medium text-[var(--apple-text)]"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
+      {/* Mounted on open, so the fields start from what is saved now. */}
+      <div className="space-y-6 divide-y divide-[var(--apple-divider)] [&>*+*]:pt-6">
+        <Appearance />
+        <Preferences />
+        <Backup />
+        <Reset />
       </div>
     </SheetModal>
+  );
+}
+
+function Appearance() {
+  const { state, updateSettings } = useFinance();
+  return (
+    <section className="flex items-center justify-between gap-4">
+      <h3 className="text-sm font-semibold">Appearance</h3>
+      <SegmentedControl
+        layoutId="settings-theme-toggle"
+        label="Theme"
+        size="sm"
+        value={state.settings.theme}
+        onChange={(theme) => updateSettings({ theme })}
+        options={[
+          { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
+        ]}
+      />
+    </section>
+  );
+}
+
+function regexProblem(pattern: string): string | null {
+  try {
+    // One extra empty alternative always matches, which exposes the group count.
+    const groups = new RegExp(`${pattern}|`).exec("")!.length - 1;
+    return groups > 0 ? null : "Put the amount in parentheses: ([0-9,.]+)";
+  } catch {
+    return "This is not a valid pattern.";
+  }
+}
+
+function isLocale(value: string): boolean {
+  try {
+    return Intl.NumberFormat.supportedLocalesOf(value).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function Preferences() {
+  const { state, updateSettings } = useFinance();
+  const { settings } = state;
+  const [symbol, setSymbol] = useState(settings.currencySymbol);
+  const [locale, setLocale] = useState(settings.locale);
+  const [minPace, setMinPace] = useState(
+    settings.minDailyPaceCents > 0
+      ? centsToInputValue(settings.minDailyPaceCents)
+      : ""
+  );
+  const [regex, setRegex] = useState(settings.emailRegexPattern);
+  const { errors, setErrors, clearError } = useFieldErrors();
+  const [saved, setSaved] = useState(false);
+
+  const edit =
+    (key: string, set: (value: string) => void) =>
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      set(e.target.value);
+      setSaved(false);
+      clearError(key);
+    };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const minCents = minPace.trim() ? parseAmountToCents(minPace) : 0;
+    const pattern = regex.trim() || DEFAULT_EMAIL_REGEX;
+    const patternError = regexProblem(pattern);
+    const found: Record<string, string> = {
+      ...(symbol.trim() ? {} : { symbol: "Enter a symbol, such as ₱." }),
+      ...(isLocale(locale.trim())
+        ? {}
+        : { locale: "Enter a locale code, such as en-PH." }),
+      ...(minCents === null || minCents < 0
+        ? { minPace: "Enter an amount, or leave it blank." }
+        : {}),
+      ...(patternError ? { regex: patternError } : {}),
+    };
+    setErrors(found);
+    if (Object.keys(found).length > 0 || minCents === null) return;
+    updateSettings({
+      currencySymbol: symbol.trim(),
+      locale: locale.trim(),
+      minDailyPaceCents: minCents,
+      emailRegexPattern: pattern,
+    });
+    setRegex(pattern);
+    setSaved(true);
+  };
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="space-y-3">
+      <h3 className="text-sm font-semibold">Preferences</h3>
+      <div className="grid grid-cols-2 gap-3">
+        <TextField
+          label="Currency symbol"
+          value={symbol}
+          maxLength={4}
+          error={errors.symbol}
+          onChange={edit("symbol", setSymbol)}
+        />
+        <TextField
+          label="Number format"
+          value={locale}
+          error={errors.locale}
+          onChange={edit("locale", setLocale)}
+        />
+      </div>
+      <MoneyField
+        label="Minimum per day"
+        hint="Purchases that push your daily money below this are marked as a hold."
+        value={minPace}
+        error={errors.minPace}
+        onChange={edit("minPace", setMinPace)}
+      />
+      <TextField
+        label="Payroll email pattern (regular expression)"
+        hint="Finds the payout amount in an email you paste. Leave blank for the default."
+        value={regex}
+        error={errors.regex}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={edit("regex", setRegex)}
+      />
+      <div className="flex items-center justify-end gap-3">
+        <span
+          role="status"
+          className="text-xs font-medium text-[var(--apple-green-text)]"
+        >
+          {saved && "Preferences saved"}
+        </span>
+        <Button type="submit" size="sm">
+          Save Preferences
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Copies set aside by the app itself, when there are any. */
+function readKeptCopies() {
+  const read = (key: string) => {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  return [
+    {
+      label: "Data from before the last upgrade",
+      filename: "payday-router-before-upgrade.json",
+      text: read(PRE_MIGRATION_KEY),
+    },
+    {
+      label: "Data that could not be read",
+      filename: "payday-router-unreadable-data.json",
+      text: read(UNREADABLE_KEY),
+    },
+  ].flatMap((copy) => (copy.text ? [{ ...copy, text: copy.text }] : []));
+}
+
+function Backup() {
+  const { today, exportStateJson, importStateJson } = useFinance();
+  const { showToast } = useUndoToast();
+  const [pasted, setPasted] = useState("");
+  const [message, setMessage] = useState<{
+    tone: AlertTone;
+    text: string;
+  } | null>(null);
+  const [keptCopies] = useState(readKeptCopies);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const restore = (text: string) => {
+    const previous = exportStateJson();
+    const result = importStateJson(text);
+    if (!result.ok) {
+      setMessage({ tone: "error", text: result.error });
+      return;
+    }
+    setPasted("");
+    setMessage({
+      tone: "success",
+      text: "Backup restored. It replaced what was here before.",
+    });
+    showToast({
+      message: "Backup restored",
+      onUndo: () => {
+        importStateJson(previous);
+        setMessage(null);
+      },
+    });
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      restore(await file.text());
+    } catch {
+      setMessage({ tone: "error", text: "That file could not be opened." });
+    }
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(exportStateJson());
+      setMessage({ tone: "success", text: "Backup copied to the clipboard." });
+    } catch {
+      setMessage({
+        tone: "error",
+        text: "The browser blocked copying. Download the file instead.",
+      });
+    }
+  };
+
+  return (
+    <section className="space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold">Backup</h3>
+        <p className="mt-0.5 text-xs text-[var(--apple-text-secondary)]">
+          Your data lives only in this browser. Clearing site data erases it, and
+          some browsers do that after a few weeks without a visit. Keep a recent
+          backup file somewhere safe.
+        </p>
+      </div>
+      {message && <InlineAlert tone={message.tone}>{message.text}</InlineAlert>}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="tinted"
+          icon={<Download className="h-4 w-4" strokeWidth={1.75} />}
+          onClick={() =>
+            downloadFile(
+              `payday-router-backup-${today}.json`,
+              exportStateJson(),
+              "application/json"
+            )
+          }
+        >
+          Download Backup
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={<Copy className="h-4 w-4" strokeWidth={1.75} />}
+          onClick={handleCopy}
+        >
+          Copy
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={<Upload className="h-4 w-4" strokeWidth={1.75} />}
+          onClick={() => fileRef.current?.click()}
+        >
+          Restore from File
+        </Button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleFile}
+          className="hidden"
+          aria-label="Backup file"
+        />
+      </div>
+      <div>
+        <label
+          htmlFor="backup-text"
+          className="mb-1 block text-xs text-[var(--apple-text-secondary)]"
+        >
+          Or paste a backup
+        </label>
+        <textarea
+          id="backup-text"
+          rows={2}
+          value={pasted}
+          spellCheck={false}
+          onChange={(e) => setPasted(e.target.value)}
+          className="w-full rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-surface)] p-3 font-mono text-xs focus:border-[var(--apple-blue)]"
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!pasted.trim()}
+          onClick={() => restore(pasted)}
+          className="mt-1"
+        >
+          Restore Pasted Text
+        </Button>
+      </div>
+      {keptCopies.map((copy) => (
+        <div
+          key={copy.filename}
+          className="flex items-center justify-between gap-3 text-xs text-[var(--apple-text-secondary)]"
+        >
+          {copy.label}
+          <Button
+            size="sm"
+            variant="plain"
+            onClick={() =>
+              downloadFile(copy.filename, copy.text, "application/json")
+            }
+          >
+            Download
+          </Button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Reset() {
+  const { resetAllData, exportStateJson, importStateJson } = useFinance();
+  const { showToast } = useUndoToast();
+  const [confirming, setConfirming] = useState(false);
+
+  const handleReset = () => {
+    const previous = exportStateJson();
+    resetAllData();
+    setConfirming(false);
+    showToast({
+      message: "Everything erased",
+      onUndo: () => importStateJson(previous),
+      durationMs: 15_000,
+    });
+  };
+
+  return (
+    <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h3 className="text-sm font-semibold text-[var(--apple-red-text)]">
+          Erase everything
+        </h3>
+        <p className="mt-0.5 text-xs text-[var(--apple-text-secondary)]">
+          Removes every account, bill, rule, and entry from this browser.
+        </p>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        {confirming ? (
+          <>
+            <Button
+              size="sm"
+              variant="plain"
+              onClick={() => setConfirming(false)}
+            >
+              Keep My Data
+            </Button>
+            <Button size="sm" variant="danger" onClick={handleReset}>
+              Yes, Erase
+            </Button>
+          </>
+        ) : (
+          <Button
+            size="sm"
+            variant="danger"
+            icon={<RotateCcw className="h-4 w-4" strokeWidth={1.75} />}
+            onClick={() => setConfirming(true)}
+          >
+            Erase
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }

@@ -109,7 +109,7 @@ export function SheetModal({
             role="dialog"
             aria-modal="true"
             aria-label={title}
-            className={`relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface-sheet)] outline-none backdrop-blur-xl backdrop-saturate-[1.8] sm:rounded-2xl ${maxWidthClass}`}
+            className={`relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface-sheet)] outline-none backdrop-blur-xl backdrop-saturate-180 sm:rounded-2xl ${maxWidthClass}`}
           >
             <div className="flex justify-center pt-2.5 sm:hidden">
               <span className="h-1 w-9 rounded-full bg-[var(--apple-fill)]" />
