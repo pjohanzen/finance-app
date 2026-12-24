@@ -44,14 +44,20 @@ export function EmailScript() {
           label="Gmail search for your payroll email"
           placeholder='from:payroll@example.com subject:"payslip"'
           value={gasEmailKeywords}
-          onChange={(e) => updateSettings({ gasEmailKeywords: e.target.value })}
+          onChange={(e) => {
+            updateSettings({ gasEmailKeywords: e.target.value });
+            setCopyResult(null);
+          }}
         />
         <TextField
           label="Send the split to"
           type="email"
           placeholder="Your own Google address"
           value={gasRecipientEmail}
-          onChange={(e) => updateSettings({ gasRecipientEmail: e.target.value })}
+          onChange={(e) => {
+            updateSettings({ gasRecipientEmail: e.target.value });
+            setCopyResult(null);
+          }}
         />
       </div>
       <pre

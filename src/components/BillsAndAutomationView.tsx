@@ -49,7 +49,7 @@ export function BillsAndAutomationView() {
           onProblem={setProblem}
         />
       )}
-      {section === "plan" && <PayPlan />}
+      {section === "plan" && <PayPlan onProblem={setProblem} />}
       {section === "script" && <EmailScript />}
     </div>
   );

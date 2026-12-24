@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { PayCutoff } from "@/types/finance";
@@ -8,13 +8,16 @@ import { Button } from "@/components/ui/Button";
 import { InlineAlert } from "@/components/ui/Feedback";
 import { TextField } from "@/components/ui/Field";
 import { SheetModal } from "@/components/ui/SheetModal";
+import { useFieldErrors } from "@/components/ui/useFieldErrors";
 
 export function CutoffSheet({
   open,
+  openId,
   cutoff,
   onClose,
 }: {
   open: boolean;
+  openId: number;
   cutoff: PayCutoff | null;
   onClose: () => void;
 }) {
@@ -25,7 +28,7 @@ export function CutoffSheet({
       title={cutoff ? "Edit pay date" : "Add pay date"}
       maxWidthClass="sm:max-w-md"
     >
-      <CutoffForm cutoff={cutoff} onClose={onClose} />
+      <CutoffForm key={openId} cutoff={cutoff} onClose={onClose} />
     </SheetModal>
   );
 }
@@ -41,10 +44,12 @@ function CutoffForm({
 }) {
   const { state, addCutoffs, updateCutoff, deleteCutoff } = useFinance();
   const { showToast } = useUndoToast();
+  const { errors, setErrors, clearError } = useFieldErrors();
   const [label, setLabel] = useState(cutoff?.label ?? "");
   const [day, setDay] = useState(cutoff?.dayOfMonth.toString() ?? "");
-  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const saved = useRef(false);
 
   const bills = state.bills.filter((b) => b.cutoffId === cutoff?.id).length;
   const rules = state.allocationRules.filter(
@@ -53,57 +58,90 @@ function CutoffForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const input = {
-      label,
-      dayOfMonth: /^\d+$/.test(day.trim()) ? Number(day) : NaN,
+    if (saved.current) return;
+    const dayOfMonth = /^\d+$/.test(day.trim()) ? Number(day) : NaN;
+    const validDay =
+      Number.isInteger(dayOfMonth) && dayOfMonth >= 1 && dayOfMonth <= 31;
+    const clash =
+      validDay &&
+      state.paySchedule.cutoffs.some(
+        (c) => c.id !== cutoff?.id && c.dayOfMonth === dayOfMonth
+      );
+    const found = {
+      label: label.trim() ? undefined : "Enter a label.",
+      day: !validDay
+        ? "Enter a day from 1 to 31."
+        : clash
+          ? "Another cutoff already uses that day."
+          : undefined,
     };
+    setErrors(found);
+    if (Object.values(found).some(Boolean)) return;
+
+    const input = { label, dayOfMonth };
     const result = cutoff
       ? updateCutoff(cutoff.id, input)
       : addCutoffs([input]);
     if (!result.ok) {
-      setError(result.error);
+      setFormError(result.error);
       return;
     }
+    saved.current = true;
     onClose();
   };
 
   const handleDelete = () => {
-    if (!cutoff) return;
+    if (!cutoff || saved.current) return;
     const result = deleteCutoff(cutoff.id);
     if (!result.ok) {
-      setError(result.error);
+      setFormError(result.error);
       return;
     }
-    showToast({ message: `Deleted ${cutoff.label}` });
+    saved.current = true;
+    const { unassignedBills, removedRules } = result.value;
+    const details = [
+      unassignedBills > 0 ? `${count(unassignedBills, "bill")} unassigned` : null,
+      removedRules > 0 ? `${count(removedRules, "rule")} removed` : null,
+    ].filter(Boolean);
+    showToast({
+      message:
+        details.length > 0
+          ? `Deleted ${cutoff.label} (${details.join(", ")})`
+          : `Deleted ${cutoff.label}`,
+    });
     onClose();
   };
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <TextField
           label="Name"
           value={label}
+          error={errors.label}
           autoFocus={!cutoff}
           onChange={(e) => {
             setLabel(e.target.value);
-            setError(null);
+            clearError("label");
+            setFormError(null);
           }}
         />
         <TextField
           label="Day of the month"
           inputMode="numeric"
           value={day}
+          error={errors.day}
           onChange={(e) => {
             setDay(e.target.value);
-            setError(null);
+            clearError("day");
+            setFormError(null);
           }}
         />
       </div>
       <p className="text-xs text-[var(--apple-text-secondary)]">
         In shorter months, day 29 to 31 falls on the last day.
       </p>
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
       {confirming && (
         <InlineAlert tone="warning">
           {bills > 0 && `${count(bills, "bill")} will be unassigned. `}

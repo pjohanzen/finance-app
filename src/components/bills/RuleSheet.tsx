@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
@@ -14,6 +14,7 @@ import {
   TextField,
 } from "@/components/ui/Field";
 import { SheetModal } from "@/components/ui/SheetModal";
+import { useFieldErrors } from "@/components/ui/useFieldErrors";
 
 const MODES: Array<{ value: AllocationRuleMode; label: string; hint: string }> = [
   {
@@ -45,12 +46,16 @@ const MODES: Array<{ value: AllocationRuleMode; label: string; hint: string }> =
 
 export function RuleSheet({
   open,
+  openId,
   rule,
   onClose,
+  onProblem,
 }: {
   open: boolean;
+  openId: number;
   rule: AllocationRule | null;
   onClose: () => void;
+  onProblem: (error: string | null) => void;
 }) {
   return (
     <SheetModal
@@ -59,7 +64,12 @@ export function RuleSheet({
       title={rule ? "Edit rule" : "Add rule"}
       maxWidthClass="sm:max-w-md"
     >
-      <RuleForm rule={rule} onClose={onClose} />
+      <RuleForm
+        key={openId}
+        rule={rule}
+        onClose={onClose}
+        onProblem={onProblem}
+      />
     </SheetModal>
   );
 }
@@ -67,69 +77,104 @@ export function RuleSheet({
 function RuleForm({
   rule,
   onClose,
+  onProblem,
 }: {
   rule: AllocationRule | null;
   onClose: () => void;
+  onProblem: (error: string | null) => void;
 }) {
   const {
     state,
+    usableAccounts,
     addAllocationRules,
     updateAllocationRule,
     deleteAllocationRule,
   } = useFinance();
   const { showToast } = useUndoToast();
+  const { errors, setErrors, clearError } = useFieldErrors();
   const [targetAccountId, setTargetAccountId] = useState(
     rule?.targetAccountId ?? ""
   );
   const [cutoffId, setCutoffId] = useState(rule?.cutoffId ?? "all");
   const [mode, setMode] = useState<AllocationRuleMode>(rule?.mode ?? "fixed");
   const [amount, setAmount] = useState(
-    rule?.amountCents ? centsToInputValue(rule.amountCents) : ""
+    rule?.amountCents !== undefined ? centsToInputValue(rule.amountCents) : ""
   );
   const [percentage, setPercentage] = useState(
     rule?.percentage?.toString() ?? ""
   );
-  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const saved = useRef(false);
   const isShare = mode === "percent_of_net" || mode === "percent_of_remaining";
 
   const edit =
-    (set: (value: string) => void) => (e: { target: { value: string } }) => {
+    (field: string, set: (value: string) => void) =>
+    (e: { target: { value: string } }) => {
       set(e.target.value);
-      setError(null);
+      clearError(field);
+      setFormError(null);
     };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isShare && !/^\d{1,3}(\.\d{1,2})?$/.test(percentage.trim())) {
-      setError("Enter a percentage with up to 2 decimals.");
-      return;
+    if (saved.current) return;
+    const hasAccount = usableAccounts.some((a) => a.id === targetAccountId);
+    const parsedAmount = mode === "fixed" ? parseAmountToCents(amount) : null;
+    const validAmount =
+      mode !== "fixed" || (parsedAmount !== null && parsedAmount >= 0);
+
+    let percentageError: string | undefined;
+    if (isShare) {
+      if (!/^\d{1,3}(\.\d{1,2})?$/.test(percentage.trim())) {
+        percentageError = "Enter a percentage with up to 2 decimals.";
+      } else {
+        const pct = Number(percentage);
+        if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+          percentageError = "Enter a percentage from 0.01 to 100.";
+        }
+      }
     }
+
+    const found = {
+      targetAccountId: hasAccount
+        ? undefined
+        : "Choose an active destination account.",
+      amount: validAmount ? undefined : "Enter a valid amount.",
+      percentage: percentageError,
+    };
+    setErrors(found);
+    if (Object.values(found).some(Boolean)) return;
+
     const input = {
       targetAccountId,
       cutoffId,
       mode,
-      amountCents:
-        mode === "fixed" ? (parseAmountToCents(amount) ?? -1) : undefined,
+      amountCents: mode === "fixed" ? (parsedAmount ?? -1) : undefined,
       percentage: isShare ? Number(percentage) : undefined,
     };
     const result = rule
       ? updateAllocationRule(rule.id, input)
       : addAllocationRules([{ ...input, enabled: true }]);
     if (!result.ok) {
-      setError(result.error);
+      setFormError(result.error);
       return;
     }
+    saved.current = true;
     onClose();
   };
 
   const handleDelete = () => {
-    if (!rule) return;
+    if (!rule || saved.current) return;
+    saved.current = true;
     const { id: _id, ...rest } = rule;
     void _id;
     deleteAllocationRule(rule.id);
     showToast({
       message: "Deleted the rule",
-      onUndo: () => addAllocationRules([rest]),
+      onUndo: () => {
+        const restored = addAllocationRules([rest]);
+        onProblem(restored.ok ? null : restored.error);
+      },
     });
     onClose();
   };
@@ -140,13 +185,19 @@ function RuleForm({
         label="Send to"
         placeholder="Choose an account"
         value={targetAccountId}
-        onChange={edit(setTargetAccountId)}
+        error={errors.targetAccountId}
+        onChange={edit("targetAccountId", setTargetAccountId)}
       />
       <SelectField
         label="How much"
         hint={MODES.find((m) => m.value === mode)?.hint}
         value={mode}
-        onChange={edit((value) => setMode(value as AllocationRuleMode))}
+        onChange={(e) => {
+          setMode(e.target.value as AllocationRuleMode);
+          clearError("amount");
+          clearError("percentage");
+          setFormError(null);
+        }}
       >
         {MODES.map((m) => (
           <option key={m.value} value={m.value}>
@@ -155,17 +206,27 @@ function RuleForm({
         ))}
       </SelectField>
       {mode === "fixed" && (
-        <MoneyField label="Amount" value={amount} onChange={edit(setAmount)} />
+        <MoneyField
+          label="Amount"
+          value={amount}
+          error={errors.amount}
+          onChange={edit("amount", setAmount)}
+        />
       )}
       {isShare && (
         <TextField
           label="Percentage"
           inputMode="decimal"
           value={percentage}
-          onChange={edit(setPercentage)}
+          error={errors.percentage}
+          onChange={edit("percentage", setPercentage)}
         />
       )}
-      <SelectField label="When" value={cutoffId} onChange={edit(setCutoffId)}>
+      <SelectField
+        label="When"
+        value={cutoffId}
+        onChange={edit("cutoffId", setCutoffId)}
+      >
         <option value="all">Every payday</option>
         {state.paySchedule.cutoffs.map((c) => (
           <option key={c.id} value={c.id}>
@@ -173,7 +234,7 @@ function RuleForm({
           </option>
         ))}
       </SelectField>
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
       <div className="flex items-center gap-2">
         {rule && (
           <Button variant="danger" onClick={handleDelete}>
