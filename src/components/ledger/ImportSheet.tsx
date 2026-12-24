@@ -108,32 +108,35 @@ function ImportForm({ onClose, onUndoFailed }: ImportFormProps) {
         Choose a CSV file that you exported from this ledger. You see what it
         changes before anything is added.
       </p>
-      {filename && (
-        <p className="break-words text-sm font-medium">{filename}</p>
-      )}
-
-      {problems.length > 0 && <Problems problems={problems} />}
-      {plan && <Preview plan={plan} />}
-
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".csv,text/csv"
-        onChange={handleFile}
-        className="hidden"
-        aria-label="CSV file"
-      />
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center gap-3">
         <Button
           variant={canAdd ? "secondary" : "primary"}
-          className="mr-auto"
           icon={<Upload className="h-4 w-4" strokeWidth={1.75} />}
           onClick={() => fileRef.current?.click()}
         >
           {filename ? "Choose Another File" : "Choose File"}
         </Button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".csv,text/csv"
+          onChange={handleFile}
+          className="hidden"
+          aria-label="CSV file"
+        />
+        {filename && (
+          <span className="min-w-0 break-words text-xs text-[var(--apple-text-secondary)]">
+            {filename}
+          </span>
+        )}
+      </div>
+
+      {problems.length > 0 && <Problems problems={problems} />}
+      {plan && <Preview plan={plan} />}
+
+      <div className="flex justify-end gap-2">
         <Button variant="plain" onClick={onClose}>
-          Cancel
+          {plan && !canAdd ? "Done" : "Cancel"}
         </Button>
         {canAdd && (
           <Button type="submit">

@@ -62,7 +62,7 @@ export function LedgerFilterBar({
           className="min-w-0 flex-1"
           label="Search"
           type="search"
-          placeholder="Note, category, account, or bill"
+          placeholder="Note, account, or bill"
           value={filters.query}
           onChange={(e) => onChange({ query: e.target.value })}
         />

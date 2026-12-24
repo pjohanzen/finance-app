@@ -113,8 +113,8 @@ export function LedgerView({ onOpenQuickLog }: LedgerViewProps) {
         <InlineAlert key={accountId} tone="warning">
           {getPartyLabel(accountId, accounts)} holds{" "}
           {money(Math.abs(driftCents))} {driftCents > 0 ? "more" : "less"} than
-          its entries add up to. Compare it with your bank, then correct the
-          balance on the Dashboard.
+          its starting balance and entries add up to. Compare it with your bank,
+          then correct the balance on the Dashboard.
         </InlineAlert>
       ))}
 
