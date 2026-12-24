@@ -64,6 +64,8 @@ export interface FinanceContextSnapshot {
   locale: string;
   activeSpendableCashCents: number;
   protectedReservesCents: number;
+  /** Daily and wants money above any floor: the only pool a purchase may use. */
+  unlockedSpendableCents: number;
   dailySpendingPace: {
     hasSchedule: boolean;
     dailyBalanceCents: number;
@@ -79,6 +81,7 @@ export interface FinanceContextSnapshot {
     role: AccountRole;
     balanceCents: number;
     isProtected: boolean;
+    floorCents?: number;
     temporaryHoldNote?: string;
   }>;
   bills: Array<{
@@ -101,6 +104,7 @@ export interface FinanceContextSnapshot {
       id: string;
       source: string;
       amountCents: number;
+      status: string;
       expectedDate?: string;
       note?: string;
     }>;

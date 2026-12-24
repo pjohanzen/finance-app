@@ -1,4 +1,11 @@
-import { PayCutoff, PaySchedule } from "@/types/finance";
+import { PayCutoff, PaySchedule, Transaction } from "@/types/finance";
+import {
+  addDays,
+  clampDayToMonth,
+  diffDays,
+  parseISODate,
+  startOfDay,
+} from "@/lib/dates";
 
 export interface DailyPaceResult {
   dailyBalanceCents: number;
@@ -9,27 +16,6 @@ export interface DailyPaceResult {
   effectiveDays: number; // daysUntilNextPay + delayBufferDays (min 1)
   dailyPaceCents: number;
   hasSchedule: boolean;
-}
-
-function daysInMonth(year: number, monthIndex: number): number {
-  return new Date(year, monthIndex + 1, 0).getDate();
-}
-
-function clampDayToMonth(year: number, monthIndex: number, day: number): Date {
-  const maxDay = daysInMonth(year, monthIndex);
-  const clamped = Math.min(Math.max(1, day), maxDay);
-  return new Date(year, monthIndex, clamped, 0, 0, 0, 0);
-}
-
-function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
-}
-
-function diffDays(from: Date, to: Date): number {
-  const msPerDay = 24 * 60 * 60 * 1000;
-  const utcFrom = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
-  const utcTo = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
-  return Math.round((utcTo - utcFrom) / msPerDay);
 }
 
 /**
@@ -164,5 +150,82 @@ export function calculateDailyPace(
     effectiveDays,
     dailyPaceCents,
     hasSchedule: true,
+  };
+}
+
+/** The most recent cutoff date on or before `referenceDate`. */
+export function getLastPayDate(
+  schedule: PaySchedule,
+  referenceDate: Date = new Date()
+): Date | null {
+  const today = startOfDay(referenceDate);
+  const dates = schedule.cutoffs.map((cutoff) => {
+    const thisMonth = clampDayToMonth(
+      today.getFullYear(),
+      today.getMonth(),
+      cutoff.dayOfMonth
+    );
+    return thisMonth <= today
+      ? thisMonth
+      : clampDayToMonth(
+          today.getFullYear(),
+          today.getMonth() - 1,
+          cutoff.dayOfMonth
+        );
+  });
+  return dates.sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+}
+
+export interface BurnRate {
+  /** First day counted: the last cutoff date. */
+  periodStart: Date;
+  /** Days counted so far, including today. */
+  daysElapsed: number;
+  spentCents: number;
+  averagePerDayCents: number;
+  /** Day the daily pool runs out at this average. Null when nothing was spent. */
+  runsOutOn: Date | null;
+  /** True when the pool runs out before the next payout is expected to land. */
+  runsOutBeforePay: boolean;
+}
+
+/** Actual spending from daily accounts since the last cutoff, against the pace. */
+export function calculateBurnRate(params: {
+  transactions: Transaction[];
+  dailyAccountIds: string[];
+  schedule: PaySchedule;
+  pace: DailyPaceResult;
+  referenceDate?: Date;
+}): BurnRate | null {
+  const { transactions, dailyAccountIds, schedule, pace } = params;
+  const today = startOfDay(params.referenceDate ?? new Date());
+  const periodStart = getLastPayDate(schedule, today);
+  if (!periodStart || !pace.nextPayDateWithBuffer) return null;
+
+  const daily = new Set(dailyAccountIds);
+  const spentCents = transactions.reduce((sum, t) => {
+    if (t.type !== "expense" || !daily.has(t.accountId)) return sum;
+    const date = parseISODate(t.date);
+    if (!date || date < periodStart || date > today) return sum;
+    return sum + t.amountCents;
+  }, 0);
+
+  const daysElapsed = diffDays(periodStart, today) + 1;
+  const averagePerDayCents = Math.round(spentCents / daysElapsed);
+  const daysLeft =
+    averagePerDayCents > 0
+      ? Math.floor(Math.max(0, pace.dailyBalanceCents) / averagePerDayCents)
+      : null;
+  // Beyond a year the date says nothing useful.
+  const runsOutOn =
+    daysLeft !== null && daysLeft <= 366 ? addDays(today, daysLeft) : null;
+
+  return {
+    periodStart,
+    daysElapsed,
+    spentCents,
+    averagePerDayCents,
+    runsOutOn,
+    runsOutBeforePay: runsOutOn !== null && runsOutOn < pace.nextPayDateWithBuffer,
   };
 }

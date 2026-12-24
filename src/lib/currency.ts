@@ -1,3 +1,8 @@
+import { toISODate } from "@/lib/dates";
+
+/** 999,999,999.99. Keeps every percentage product inside exact integer range. */
+export const MAX_AMOUNT_CENTS = 99_999_999_999;
+
 export function formatMoney(
   cents: number,
   currencySymbol = "₱",
@@ -17,35 +22,76 @@ export function formatMoney(
   return `${isNegative ? "-" : ""}${currencySymbol}${formattedNumber}`;
 }
 
+/**
+ * Reads an amount into integer centavos from its digits, never through a float,
+ * so 1.005 becomes 1.01 rather than 1.00. Returns null for anything ambiguous:
+ * misplaced commas ("25,40"), two decimal points, or text inside the number.
+ */
 export function parseAmountToCents(input: string | number): number | null {
+  let text: string;
   if (typeof input === "number") {
     if (!Number.isFinite(input)) return null;
-    return Math.round(input * 100);
+    text = String(input);
+    if (/e/i.test(text)) return null;
+  } else {
+    text = input;
   }
-  const cleaned = input.replace(/[^0-9.-]/g, "").trim();
-  if (!cleaned || cleaned === "-" || cleaned === "." || cleaned === "-.") {
-    return null;
-  }
-  const num = Number(cleaned);
-  if (!Number.isFinite(num)) return null;
-  return Math.round(num * 100);
+
+  const normalized = text
+    .trim()
+    .replace(/[−–]/g, "-")
+    // "Php.500" uses the dot as an abbreviation, not a decimal point.
+    .replace(/([A-Za-z])\./g, "$1 ");
+  const firstDigit = normalized.search(/\.?\d/);
+  if (firstDigit < 0) return null;
+
+  const negative = normalized.slice(0, firstDigit).includes("-");
+  const core = normalized
+    .slice(firstDigit)
+    .replace(/[^\d.]+$/, "")
+    .replace(/\.$/, "");
+
+  const hasGrouping = core.includes(",");
+  const shape = hasGrouping
+    ? /^(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/
+    : /^(\d*)(?:\.(\d+))?$/;
+  const match = shape.exec(core);
+  if (!match) return null;
+
+  const whole = match[1].replace(/,/g, "") || "0";
+  const fraction = (match[2] ?? "").padEnd(3, "0");
+  if (whole.replace(/^0+/, "").length > 10) return null;
+
+  const cents =
+    Number(whole) * 100 +
+    Number(fraction.slice(0, 2)) +
+    (Number(fraction[2]) >= 5 ? 1 : 0);
+  if (cents > MAX_AMOUNT_CENTS) return null;
+  return negative && cents !== 0 ? -cents : cents;
+}
+
+/** Percentage of an amount, rounded half up to the centavo. Percent has 2 decimals. */
+export function percentOfCents(cents: number, percentage: number): number {
+  const basisPoints = Math.round(percentage * 100);
+  return Math.round((cents * basisPoints) / 10_000);
 }
 
 export function centsToInputValue(cents: number): string {
-  return (cents / 100).toFixed(2);
+  const abs = Math.abs(cents);
+  const whole = Math.floor(abs / 100);
+  const fraction = String(abs % 100).padStart(2, "0");
+  return `${cents < 0 ? "-" : ""}${whole}.${fraction}`;
 }
 
 export function generateId(prefix = "id"): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+    return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
   }
-  return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+  // crypto.randomUUID needs HTTPS or localhost, so LAN testing over http lands here.
+  const random = () => Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${random()}${random()}`;
 }
 
 export function todayISODate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return toISODate(new Date());
 }

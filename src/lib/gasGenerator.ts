@@ -1,4 +1,7 @@
 import { FinanceState } from "@/types/finance";
+import { getUsableAccounts } from "@/lib/accounts";
+import { sortRulesByPriority } from "@/lib/allocationEngine";
+import { isAnnualBill, isBillPayable } from "@/lib/bills";
 
 export interface GasGeneratorOptions {
   emailKeywords: string;
@@ -8,6 +11,10 @@ export interface GasGeneratorOptions {
 /**
  * Dynamically generates a syntactically valid Google Apps Script
  * synced with the user's configured bills, accounts, cutoffs, and allocation rules.
+ *
+ * computeAllocation_ and detectCutoffWave_ mirror calculateCutoffAllocation and
+ * detectCurrentCutoff. gasGenerator.test.ts runs both and compares the results, so
+ * change them together.
  */
 export function generateGoogleAppsScript(
   state: FinanceState,
@@ -20,13 +27,13 @@ export function generateGoogleAppsScript(
     options?.recipientEmail ?? state.settings.gasRecipientEmail ?? ""
   ).trim();
 
-  const activeAccounts = state.accounts
-    .filter((a) => !a.archived)
-    .map((a) => ({
-      id: a.id,
-      name: a.name,
-      role: a.role,
-    }));
+  const usableAccounts = getUsableAccounts(state.accounts);
+  const nameById = new Map(usableAccounts.map((a) => [a.id, a.name]));
+  const accounts = usableAccounts.map(({ id, name, role }) => ({
+    id,
+    name,
+    role,
+  }));
 
   const cutoffs = state.paySchedule.cutoffs.map((c) => ({
     id: c.id,
@@ -34,31 +41,25 @@ export function generateGoogleAppsScript(
     dayOfMonth: c.dayOfMonth,
   }));
 
-  const activeBills = state.bills
-    .filter((b) => b.active)
+  const bills = state.bills
+    .filter((b) => isBillPayable(b) && !isAnnualBill(b))
     .map((b) => ({
       name: b.name,
-      amount: Number((b.amountCents / 100).toFixed(2)),
+      amountCents: b.amountCents,
       cutoffId: b.cutoffId,
       remainingMonths: b.isInstallment ? (b.remainingMonths ?? null) : null,
     }));
 
-  const activeRules = state.allocationRules
-    .filter((r) => r.enabled)
-    .map((r) => {
-      const target = state.accounts.find((a) => a.id === r.targetAccountId);
-      return {
-        cutoffId: r.cutoffId,
-        targetAccountId: r.targetAccountId,
-        targetAccountName: target ? target.name : r.targetAccountId,
-        mode: r.mode,
-        amount:
-          r.amountCents !== undefined
-            ? Number((r.amountCents / 100).toFixed(2))
-            : null,
-        percentage: r.percentage ?? null,
-      };
-    });
+  // Already in waterfall order, so the script only has to walk the list.
+  const rules = sortRulesByPriority(state.allocationRules)
+    .filter((r) => r.enabled && nameById.has(r.targetAccountId))
+    .map((r) => ({
+      cutoffId: r.cutoffId,
+      targetAccountName: nameById.get(r.targetAccountId),
+      mode: r.mode,
+      amountCents: r.amountCents ?? 0,
+      percentage: Math.min(100, Math.max(0, r.percentage ?? 0)),
+    }));
 
   const gmailQuery = keywords
     ? `is:unread (${keywords})`
@@ -66,15 +67,13 @@ export function generateGoogleAppsScript(
 
   const configObj = {
     gmailSearchQuery: gmailQuery,
-    recipientEmail: recipient || "Session.getActiveUser().getEmail()",
-    useActiveUserEmail: !recipient,
+    recipientEmail: recipient,
     currencySymbol: state.settings.currencySymbol || "₱",
     amountRegex: state.settings.emailRegexPattern,
-    delayBufferDays: state.paySchedule.delayBufferDays,
     cutoffs,
-    accounts: activeAccounts,
-    bills: activeBills,
-    rules: activeRules,
+    accounts,
+    bills,
+    rules,
   };
 
   return `/**
@@ -97,9 +96,7 @@ function checkPayrollAndNotify() {
   }
 
   var regex = new RegExp(FINANCE_CONFIG.amountRegex, "i");
-  var recipient = FINANCE_CONFIG.useActiveUserEmail
-    ? Session.getActiveUser().getEmail()
-    : FINANCE_CONFIG.recipientEmail;
+  var recipient = FINANCE_CONFIG.recipientEmail || Session.getActiveUser().getEmail();
 
   for (var i = 0; i < threads.length; i++) {
     var messages = threads[i].getMessages();
@@ -112,16 +109,16 @@ function checkPayrollAndNotify() {
       if (!match) continue;
 
       var rawNum = (match[1] || match[0]).replace(/[^0-9.]/g, "");
-      var payoutAmount = parseFloat(rawNum);
-      if (!isFinite(payoutAmount) || payoutAmount <= 0) continue;
+      var payoutCents = Math.round(parseFloat(rawNum) * 100);
+      if (!isFinite(payoutCents) || payoutCents <= 0) continue;
 
-      var cutoff = detectCutoffWave_(new Date());
-      var plan = computeAllocation_(payoutAmount, cutoff ? cutoff.id : "all");
-      var summary = buildNotificationBody_(payoutAmount, cutoff, plan, msg.getSubject());
+      var cutoff = detectCutoffWave_(msg.getDate());
+      var plan = computeAllocation_(payoutCents, cutoff ? cutoff.id : "all");
+      var summary = buildNotificationBody_(payoutCents, cutoff, plan, msg.getSubject());
 
       MailApp.sendEmail({
         to: recipient,
-        subject: "[Payday Router] " + formatCurrency_(payoutAmount) + " received — Transfer Plan",
+        subject: "[Payday Router] " + formatCurrency_(payoutCents) + " received — Transfer Plan",
         body: summary
       });
 
@@ -131,102 +128,115 @@ function checkPayrollAndNotify() {
   }
 }
 
+// Closest cutoff by calendar distance, looking across month ends. Ties go to the earlier date.
 function detectCutoffWave_(date) {
-  var cutoffs = FINANCE_CONFIG.cutoffs || [];
-  if (cutoffs.length === 0) return null;
-  var day = date.getDate();
-  var best = cutoffs[0];
-  var bestDist = 99;
-  for (var i = 0; i < cutoffs.length; i++) {
-    var dist = Math.abs(day - cutoffs[i].dayOfMonth);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = cutoffs[i];
-    }
-  }
-  return best;
+  var today = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  var best = null;
+  FINANCE_CONFIG.cutoffs.forEach(function (cutoff) {
+    [-1, 0, 1].forEach(function (offset) {
+      var lastDay = new Date(date.getFullYear(), date.getMonth() + offset + 1, 0);
+      var day = Math.min(cutoff.dayOfMonth, lastDay.getDate());
+      var time = Date.UTC(lastDay.getFullYear(), lastDay.getMonth(), day);
+      var distance = Math.abs(time - today);
+      if (!best || distance < best.distance || (distance === best.distance && time < best.time)) {
+        best = { cutoff: cutoff, distance: distance, time: time };
+      }
+    });
+  });
+  return best ? best.cutoff : null;
 }
 
-function computeAllocation_(payoutAmount, cutoffId) {
-  var payoutCents = Math.round(payoutAmount * 100);
-  var dueBills = (FINANCE_CONFIG.bills || []).filter(function (b) {
+function percentOf_(cents, percentage) {
+  return Math.round((cents * Math.round(percentage * 100)) / 10000);
+}
+
+// Waterfall: each rule takes its share before the next one sees any money.
+function computeAllocation_(payoutCents, cutoffId) {
+  var dueBills = FINANCE_CONFIG.bills.filter(function (b) {
     return b.cutoffId === cutoffId;
   });
   var totalBillsCents = dueBills.reduce(function (sum, b) {
-    return sum + Math.round(b.amount * 100);
+    return sum + b.amountCents;
   }, 0);
-
-  var rules = (FINANCE_CONFIG.rules || []).filter(function (r) {
+  var rules = FINANCE_CONFIG.rules.filter(function (r) {
     return r.cutoffId === "all" || r.cutoffId === cutoffId;
+  });
+  var remainderRules = rules.filter(function (r) {
+    return r.mode === "remainder";
   });
 
   var remaining = payoutCents;
+  var billsFunded = 0;
+  var sharedBase = null;
   var transfers = [];
-  var remainderRules = [];
 
-  for (var i = 0; i < rules.length; i++) {
-    var r = rules[i];
-    if (r.mode === "remainder") {
-      remainderRules.push(r);
-      continue;
+  rules.forEach(function (r) {
+    if (r.mode === "remainder") return;
+    if (r.mode !== "percent_of_remaining") sharedBase = null;
+    var requested = 0;
+    if (r.mode === "bills_sum") {
+      requested = totalBillsCents - billsFunded;
+    } else if (r.mode === "fixed") {
+      requested = r.amountCents;
+    } else if (r.mode === "percent_of_net") {
+      requested = percentOf_(payoutCents, r.percentage);
+    } else {
+      if (sharedBase === null) sharedBase = remaining;
+      requested = percentOf_(sharedBase, r.percentage);
     }
-    var req = 0;
-    if (r.mode === "bills_sum") req = totalBillsCents;
-    else if (r.mode === "fixed") req = Math.round((r.amount || 0) * 100);
-    else if (r.mode === "percent_of_net") req = Math.round((payoutCents * (r.percentage || 0)) / 100);
-    else if (r.mode === "percent_of_remaining") req = Math.round((remaining * (r.percentage || 0)) / 100);
+    var allocated = Math.min(requested, remaining);
+    remaining -= allocated;
+    if (r.mode === "bills_sum") billsFunded += allocated;
+    transfers.push({ name: r.targetAccountName, cents: allocated, mode: r.mode });
+  });
 
-    var alloc = Math.min(req, remaining);
-    remaining -= alloc;
-    transfers.push({ name: r.targetAccountName, cents: alloc, mode: r.mode });
-  }
-
-  if (remainderRules.length > 0) {
-    var share = Math.floor(remaining / remainderRules.length);
-    var extra = remaining - share * remainderRules.length;
-    for (var k = 0; k < remainderRules.length; k++) {
-      var bonus = extra > 0 ? 1 : 0;
-      if (extra > 0) extra--;
-      var amt = share + bonus;
-      remaining -= amt;
-      transfers.push({ name: remainderRules[k].targetAccountName, cents: amt, mode: "remainder" });
-    }
-  }
+  var share = Math.floor(remaining / Math.max(1, remainderRules.length));
+  var oddCents = remaining - share * remainderRules.length;
+  remainderRules.forEach(function (r) {
+    var allocated = share + (oddCents > 0 ? 1 : 0);
+    if (oddCents > 0) oddCents--;
+    remaining -= allocated;
+    transfers.push({ name: r.targetAccountName, cents: allocated, mode: r.mode });
+  });
 
   return {
     dueBills: dueBills,
     totalBillsCents: totalBillsCents,
+    unfundedBillsCents: totalBillsCents - billsFunded,
     transfers: transfers,
     unallocatedCents: remaining
   };
 }
 
-function buildNotificationBody_(payoutAmount, cutoff, plan, subject) {
+function buildNotificationBody_(payoutCents, cutoff, plan, subject) {
   var lines = [];
   lines.push("Payroll detected from email: " + subject);
-  lines.push("Net Payout: " + formatCurrency_(payoutAmount));
+  lines.push("Net Payout: " + formatCurrency_(payoutCents));
   lines.push("Cutoff Wave: " + (cutoff ? cutoff.label + " (Day " + cutoff.dayOfMonth + ")" : "Default"));
   lines.push("");
   lines.push("=== RECOMMENDED TRANSFERS ===");
   for (var i = 0; i < plan.transfers.length; i++) {
     var t = plan.transfers[i];
-    lines.push("- " + t.name + ": " + formatCurrency_(t.cents / 100) + " (" + t.mode + ")");
+    lines.push("- " + t.name + ": " + formatCurrency_(t.cents) + " (" + t.mode + ")");
   }
   if (plan.unallocatedCents > 0) {
-    lines.push("- Unallocated (stays in Payroll Source): " + formatCurrency_(plan.unallocatedCents / 100));
+    lines.push("- Unallocated (stays in Payroll Source): " + formatCurrency_(plan.unallocatedCents));
   }
   lines.push("");
   lines.push("=== DUE BILLS (" + plan.dueBills.length + ") ===");
+  if (plan.unfundedBillsCents > 0) {
+    lines.push("! This payout leaves " + formatCurrency_(plan.unfundedBillsCents) + " of bills unfunded.");
+  }
   for (var j = 0; j < plan.dueBills.length; j++) {
     var b = plan.dueBills[j];
     var suffix = b.remainingMonths !== null ? " [" + b.remainingMonths + " mo left]" : "";
-    lines.push("- " + b.name + ": " + formatCurrency_(b.amount) + suffix);
+    lines.push("- " + b.name + ": " + formatCurrency_(b.amountCents) + suffix);
   }
   return lines.join("\\n");
 }
 
-function formatCurrency_(amount) {
-  return FINANCE_CONFIG.currencySymbol + Number(amount).toFixed(2).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",");
+function formatCurrency_(cents) {
+  return FINANCE_CONFIG.currencySymbol + (cents / 100).toFixed(2).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",");
 }
 `;
 }

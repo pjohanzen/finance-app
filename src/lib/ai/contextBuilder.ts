@@ -1,6 +1,14 @@
 import { ACCOUNT_ROLE_META, Account, FinanceState } from "@/types/finance";
 import { DailyPaceResult } from "@/lib/paySchedule";
-import { generateId, todayISODate } from "@/lib/currency";
+import {
+  getAccountLabel,
+  getCashSummary,
+  getFloorCents,
+  getUsableAccounts,
+} from "@/lib/accounts";
+import { isAnnualBill, isBillPayable } from "@/lib/bills";
+import { generateId, MAX_AMOUNT_CENTS, todayISODate } from "@/lib/currency";
+import { isValidISODate } from "@/lib/dates";
 import {
   FinanceContextSnapshot,
   ProposedAction,
@@ -8,30 +16,22 @@ import {
 
 /**
  * Builds a read-only JSON snapshot of the user's current financial state for AI context.
- * Strictly excludes WAITING ON EXTERNAL PARTY pending inflows from activeSpendableCashCents
- * and dailySpendingPace.
+ * Strictly excludes inflows that have not arrived (PLANNED and WAITING ON EXTERNAL
+ * PARTY) from activeSpendableCashCents and dailySpendingPace.
  */
 export function buildFinanceContextSnapshot(
   state: FinanceState,
   dailyPace: DailyPaceResult,
   todayDate: string = todayISODate()
 ): FinanceContextSnapshot {
-  const activeAccounts = state.accounts.filter((a) => !a.archived);
+  const activeAccounts = getUsableAccounts(state.accounts);
+  const cash = getCashSummary(state.accounts);
   const cutoffLabelById = new Map(
     state.paySchedule.cutoffs.map((c) => [c.id, c.label])
   );
 
-  const activeSpendableCashCents = activeAccounts.reduce(
-    (sum, a) => sum + a.balanceCents,
-    0
-  );
-
-  const protectedReservesCents = activeAccounts
-    .filter((a) => ACCOUNT_ROLE_META[a.role].isProtected)
-    .reduce((sum, a) => sum + Math.max(0, a.balanceCents), 0);
-
   const waitingInflows = state.pendingInflows.filter(
-    (i) => i.status === "WAITING ON EXTERNAL PARTY"
+    (i) => i.status !== "COMPLETED"
   );
   const totalPendingCents = waitingInflows.reduce(
     (sum, i) => sum + i.amountCents,
@@ -42,8 +42,9 @@ export function buildFinanceContextSnapshot(
     todayDate,
     currencySymbol: state.settings.currencySymbol,
     locale: state.settings.locale,
-    activeSpendableCashCents,
-    protectedReservesCents,
+    activeSpendableCashCents: cash.activeCents,
+    protectedReservesCents: cash.protectedCents,
+    unlockedSpendableCents: cash.unlockedCents,
     dailySpendingPace: {
       hasSchedule: dailyPace.hasSchedule,
       dailyBalanceCents: dailyPace.dailyBalanceCents,
@@ -55,19 +56,22 @@ export function buildFinanceContextSnapshot(
     },
     accounts: activeAccounts.map((a) => ({
       id: a.id,
-      name: a.name,
+      name: getAccountLabel(a, state.accounts),
       role: a.role,
       balanceCents: a.balanceCents,
       isProtected: ACCOUNT_ROLE_META[a.role].isProtected,
+      ...(getFloorCents(a) > 0 ? { floorCents: getFloorCents(a) } : {}),
       ...(a.temporaryHoldNote ? { temporaryHoldNote: a.temporaryHoldNote } : {}),
     })),
     bills: state.bills
-      .filter((b) => b.active)
+      .filter(isBillPayable)
       .map((b) => ({
         id: b.id,
         name: b.name,
         amountCents: b.amountCents,
-        cutoffLabel: cutoffLabelById.get(b.cutoffId) ?? b.cutoffId,
+        cutoffLabel: isAnnualBill(b)
+          ? "Annual renewal"
+          : cutoffLabelById.get(b.cutoffId) ?? "Unassigned",
         ...(b.isInstallment ? { remainingMonths: b.remainingMonths ?? null } : {}),
       })),
     plannedPurchases: state.plannedPurchases
@@ -85,6 +89,7 @@ export function buildFinanceContextSnapshot(
         id: i.id,
         source: i.source,
         amountCents: i.amountCents,
+        status: i.status,
         ...(i.expectedDate ? { expectedDate: i.expectedDate } : {}),
         ...(i.note ? { note: i.note } : {}),
       })),
@@ -115,17 +120,14 @@ function resolveAccount(
 }
 
 function parsePositiveCents(raw: unknown): number | null {
-  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
-    return Math.round(raw);
-  }
-  return null;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const amount = Math.round(raw);
+  return amount > 0 && amount <= MAX_AMOUNT_CENTS ? amount : null;
 }
 
 function parseISODateOrToday(raw: unknown, fallback: string): string {
-  if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
-    return raw.trim();
-  }
-  return fallback;
+  const value = typeof raw === "string" ? raw.trim() : raw;
+  return isValidISODate(value) ? value : fallback;
 }
 
 /**
@@ -233,7 +235,7 @@ export function validateProposedActions(
 
       const expectedDate =
         typeof obj.expectedDate === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(obj.expectedDate.trim())
+        isValidISODate(obj.expectedDate.trim())
           ? obj.expectedDate.trim()
           : undefined;
 

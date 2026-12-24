@@ -5,7 +5,7 @@ import React from "react";
 interface GroupedListProps {
   title?: string;
   headerRight?: React.ReactNode;
-  footer?: string;
+  footer?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }
@@ -20,7 +20,7 @@ export function GroupedList({
   return (
     <section className={className}>
       {(title || headerRight) && (
-        <div className="mb-2 flex items-center justify-between px-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-4">
           {title ? (
             <h2 className="text-xs font-medium uppercase tracking-wider text-[var(--apple-text-secondary)]">
               {title}
@@ -47,6 +47,8 @@ interface GroupedRowProps {
   children: React.ReactNode;
   onClick?: () => void;
   disabled?: boolean;
+  /** For a row that toggles on and off. */
+  pressed?: boolean;
   insetDivider?: boolean;
   className?: string;
 }
@@ -55,6 +57,7 @@ export function GroupedRow({
   children,
   onClick,
   disabled = false,
+  pressed,
   insetDivider = true,
   className = "",
 }: GroupedRowProps) {
@@ -68,6 +71,7 @@ export function GroupedRow({
         type="button"
         onClick={onClick}
         disabled={disabled}
+        aria-pressed={pressed}
         className={`flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[var(--apple-hover)] active:scale-[0.99] disabled:pointer-events-none disabled:opacity-50 ${dividerClass} ${className}`}
       >
         {children}

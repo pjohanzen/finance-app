@@ -1,4 +1,6 @@
 import { Account, AllocationRule, Bill } from "@/types/finance";
+import { percentOfCents } from "@/lib/currency";
+import { getDueBillsForCutoff } from "@/lib/bills";
 
 export interface AllocationLine {
   ruleId: string;
@@ -7,6 +9,8 @@ export interface AllocationLine {
   mode: AllocationRule["mode"];
   requestedCents: number;
   allocatedCents: number;
+  /** requestedCents - allocatedCents: how much this step is underfunded. */
+  shortfallCents: number;
   note: string;
 }
 
@@ -15,13 +19,16 @@ export interface AllocationPlan {
   cutoffId: string;
   dueBills: Bill[];
   totalBillsCents: number;
+  /** Due bills this plan does not set money aside for. */
+  unfundedBillsCents: number;
   lines: AllocationLine[];
   totalAllocatedCents: number;
   unallocatedCents: number;
   shortfallCents: number;
 }
 
-const MODE_ORDER: Record<AllocationRule["mode"], number> = {
+/** Order used before rules carried an explicit priority. */
+export const LEGACY_MODE_PRIORITY: Record<AllocationRule["mode"], number> = {
   bills_sum: 1,
   fixed: 2,
   percent_of_net: 3,
@@ -29,9 +36,26 @@ const MODE_ORDER: Record<AllocationRule["mode"], number> = {
   remainder: 5,
 };
 
+/** Rules in the order money reaches them. Remainder rules always come last. */
+export function sortRulesByPriority(rules: AllocationRule[]): AllocationRule[] {
+  const rank = (r: AllocationRule) => r.priority ?? LEGACY_MODE_PRIORITY[r.mode];
+  return rules
+    .map((rule, index) => ({ rule, index }))
+    .sort((a, b) => {
+      const aLast = a.rule.mode === "remainder" ? 1 : 0;
+      const bLast = b.rule.mode === "remainder" ? 1 : 0;
+      return aLast - bLast || rank(a.rule) - rank(b.rule) || a.index - b.index;
+    })
+    .map(({ rule }) => rule);
+}
+
 /**
- * Computes exact cutoff allocation transfers in integer cents so that:
- * sum(allocatedCents) + unallocatedCents === payoutCents (with zero rounding drift).
+ * Splits a payout as a waterfall: each rule takes what it asks for, capped at
+ * what is left, before the next rule sees any money. All math is in integer
+ * centavos, so sum(allocatedCents) + unallocatedCents === payoutCents exactly.
+ *
+ * Consecutive percent_of_remaining rules share one base, so two 50% rules in a
+ * row split the remainder evenly instead of 50% then 25%.
  */
 export function calculateCutoffAllocation(params: {
   payoutCents: number;
@@ -42,116 +66,103 @@ export function calculateCutoffAllocation(params: {
 }): AllocationPlan {
   const { payoutCents, cutoffId, bills, rules, accounts } = params;
   const safePayout = Math.max(0, Math.round(payoutCents));
+  const accountMap = new Map(accounts.map((a) => [a.id, a]));
 
-  const accountMap = new Map<string, Account>();
-  for (const acc of accounts) {
-    accountMap.set(acc.id, acc);
-  }
-
-  const dueBills = bills.filter(
-    (b) => b.active && b.cutoffId === cutoffId && b.amountCents > 0
-  );
+  const dueBills = getDueBillsForCutoff(bills, cutoffId);
   const totalBillsCents = dueBills.reduce((sum, b) => sum + b.amountCents, 0);
 
-  const matchingRules = rules
-    .filter(
-      (r) =>
+  const matchingRules = sortRulesByPriority(
+    rules.filter((r) => {
+      const target = accountMap.get(r.targetAccountId);
+      return (
         r.enabled &&
         (r.cutoffId === "all" || r.cutoffId === cutoffId) &&
-        accountMap.has(r.targetAccountId) &&
-        !accountMap.get(r.targetAccountId)?.archived
-    )
-    .sort((a, b) => MODE_ORDER[a.mode] - MODE_ORDER[b.mode]);
-
-  const nonRemainderRules = matchingRules.filter((r) => r.mode !== "remainder");
+        target !== undefined &&
+        !target.archived &&
+        !target.isGroup
+      );
+    })
+  );
   const remainderRules = matchingRules.filter((r) => r.mode === "remainder");
 
   let remainingCents = safePayout;
-  let shortfallCents = 0;
+  let billsFundedCents = 0;
+  let sharedPercentBase: number | null = null;
   const lines: AllocationLine[] = [];
 
-  // Snapshot remaining before percent_of_remaining rules so multiple rules share the same base
-  let remainingBaseForPercent: number | null = null;
+  for (const rule of matchingRules) {
+    if (rule.mode === "remainder") continue;
+    if (rule.mode !== "percent_of_remaining") sharedPercentBase = null;
 
-  for (const rule of nonRemainderRules) {
-    const targetAcc = accountMap.get(rule.targetAccountId)!;
     let requested = 0;
     let note = "";
-
     if (rule.mode === "bills_sum") {
-      requested = totalBillsCents;
+      // A second bills rule only tops up what the first could not cover.
+      requested = totalBillsCents - billsFundedCents;
       note = `${dueBills.length} due bill${dueBills.length === 1 ? "" : "s"}`;
     } else if (rule.mode === "fixed") {
       requested = Math.max(0, Math.round(rule.amountCents ?? 0));
-      note = "Fixed target";
-    } else if (rule.mode === "percent_of_net") {
-      const pct = Math.max(0, rule.percentage ?? 0);
-      requested = Math.round((safePayout * pct) / 100);
-      note = `${pct}% of net payout`;
-    } else if (rule.mode === "percent_of_remaining") {
-      if (remainingBaseForPercent === null) {
-        remainingBaseForPercent = remainingCents;
+      note = "Fixed amount";
+    } else {
+      const pct = Math.min(100, Math.max(0, rule.percentage ?? 0));
+      if (rule.mode === "percent_of_net") {
+        requested = percentOfCents(safePayout, pct);
+        note = `${pct}% of net payout`;
+      } else {
+        sharedPercentBase ??= remainingCents;
+        requested = percentOfCents(sharedPercentBase, pct);
+        note = `${pct}% of remaining`;
       }
-      const pct = Math.max(0, rule.percentage ?? 0);
-      requested = Math.round((remainingBaseForPercent * pct) / 100);
-      note = `${pct}% of remaining`;
     }
 
     const allocated = Math.min(requested, remainingCents);
-    if (requested > remainingCents) {
-      shortfallCents += requested - remainingCents;
-    }
     remainingCents -= allocated;
+    if (rule.mode === "bills_sum") billsFundedCents += allocated;
 
+    // Rounding each half up can ask for one centavo more than the shared base.
+    const isRoundingOnly =
+      rule.mode === "percent_of_remaining" && requested - allocated <= 1;
     lines.push({
       ruleId: rule.id,
       targetAccountId: rule.targetAccountId,
-      targetAccountName: targetAcc.name,
+      targetAccountName: accountMap.get(rule.targetAccountId)!.name,
       mode: rule.mode,
-      requestedCents: requested,
+      requestedCents: isRoundingOnly ? allocated : requested,
       allocatedCents: allocated,
+      shortfallCents: isRoundingOnly ? 0 : requested - allocated,
       note,
     });
   }
 
-  // Distribute remaining surplus across remainder rules with exact cent-level conservation
   if (remainderRules.length > 0) {
-    const shareBase = Math.floor(remainingCents / remainderRules.length);
-    let leftoverPennies = remainingCents - shareBase * remainderRules.length;
-
+    const share = Math.floor(remainingCents / remainderRules.length);
+    let oddCents = remainingCents - share * remainderRules.length;
     for (const rule of remainderRules) {
-      const targetAcc = accountMap.get(rule.targetAccountId)!;
-      const bonus = leftoverPennies > 0 ? 1 : 0;
-      if (leftoverPennies > 0) leftoverPennies -= 1;
-
-      const allocated = shareBase + bonus;
+      const allocated = share + (oddCents > 0 ? 1 : 0);
+      if (oddCents > 0) oddCents -= 1;
       remainingCents -= allocated;
-
       lines.push({
         ruleId: rule.id,
         targetAccountId: rule.targetAccountId,
-        targetAccountName: targetAcc.name,
+        targetAccountName: accountMap.get(rule.targetAccountId)!.name,
         mode: rule.mode,
         requestedCents: allocated,
         allocatedCents: allocated,
+        shortfallCents: 0,
         note: "Remaining surplus",
       });
     }
   }
-
-  const totalAllocatedCents = lines.reduce(
-    (sum, line) => sum + line.allocatedCents,
-    0
-  );
 
   return {
     payoutCents: safePayout,
     cutoffId,
     dueBills,
     totalBillsCents,
+    unfundedBillsCents: totalBillsCents - billsFundedCents,
     lines,
-    totalAllocatedCents,
-    unallocatedCents: safePayout - totalAllocatedCents,
-    shortfallCents,
+    totalAllocatedCents: safePayout - remainingCents,
+    unallocatedCents: remainingCents,
+    shortfallCents: lines.reduce((sum, l) => sum + l.shortfallCents, 0),
   };
 }

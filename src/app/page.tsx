@@ -126,7 +126,7 @@ export default function HomePage() {
   return (
     <div className="flex min-h-screen flex-col bg-[var(--apple-canvas)] text-[var(--apple-text)] md:flex-row">
       {/* Desktop macOS Translucent Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between border-r border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-3 py-5 backdrop-blur-xl saturate-180 md:flex">
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col justify-between border-r border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-3 py-5 backdrop-blur-xl backdrop-saturate-180 md:flex">
         <div className="space-y-6">
           <div className="flex items-center justify-between px-2.5">
             <div>
@@ -194,6 +194,7 @@ export default function HomePage() {
         <div className="space-y-3 border-t border-[var(--apple-divider)] pt-4">
           <SegmentedControl
             layoutId="desktop-theme-toggle"
+            label="Theme"
             size="sm"
             fullWidth
             value={state.settings.theme}
@@ -216,7 +217,7 @@ export default function HomePage() {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Sticky Translucent Top Navigation Bar (Mobile + Compact Desktop) */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-4 backdrop-blur-xl saturate-180 md:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-4 backdrop-blur-xl backdrop-saturate-180 md:hidden">
           <span className="text-[15px] font-semibold tracking-tight text-[var(--apple-text)]">
             {activeNav.label}
           </span>
@@ -295,7 +296,7 @@ export default function HomePage() {
       </div>
 
       {/* Native iOS-style Translucent Bottom Tab Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl saturate-180 md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl backdrop-saturate-180 md:hidden">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;

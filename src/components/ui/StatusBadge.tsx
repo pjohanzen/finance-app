@@ -19,10 +19,10 @@ interface StatusBadgeProps {
 const PILL_STYLES: Record<BadgeVariant, string> = {
   neutral:
     "bg-[var(--apple-fill-subtle)] text-[var(--apple-text-secondary)]",
-  positive: "bg-[var(--apple-green-subtle)] text-[var(--apple-green)]",
-  negative: "bg-[var(--apple-red-subtle)] text-[var(--apple-red)]",
-  warning: "bg-[var(--apple-orange-subtle)] text-[var(--apple-orange)]",
-  accent: "bg-[var(--apple-blue-subtle)] text-[var(--apple-blue)]",
+  positive: "bg-[var(--apple-green-subtle)] text-[var(--apple-green-text)]",
+  negative: "bg-[var(--apple-red-subtle)] text-[var(--apple-red-text)]",
+  warning: "bg-[var(--apple-orange-subtle)] text-[var(--apple-orange-text)]",
+  accent: "bg-[var(--apple-blue-subtle)] text-[var(--apple-blue-text)]",
 };
 
 const DOT_COLORS: Record<BadgeVariant, string> = {

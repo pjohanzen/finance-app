@@ -25,11 +25,10 @@ const RULE_MODE_LABELS: Record<AllocationRuleMode, string> = {
 export function BillsAndAutomationView() {
   const {
     state,
-    addCutoff,
+    addCutoffs,
     deleteCutoff,
     setDelayBufferDays,
-    applySemiMonthlyPreset,
-    addAllocationRule,
+    addAllocationRules,
     updateAllocationRule,
     deleteAllocationRule,
     addBill,
@@ -79,9 +78,15 @@ export function BillsAndAutomationView() {
     e.preventDefault();
     const day = Math.max(1, Math.min(31, parseInt(cutoffDay, 10) || 1));
     if (!cutoffLabel.trim()) return;
-    addCutoff({ label: cutoffLabel.trim(), dayOfMonth: day });
+    addCutoffs([{ label: cutoffLabel.trim(), dayOfMonth: day }]);
     setCutoffLabel("");
   };
+
+  const applySemiMonthlyPreset = () =>
+    addCutoffs([
+      { label: "1st Cutoff", dayOfMonth: 1 },
+      { label: "16th Cutoff", dayOfMonth: 16 },
+    ]);
 
   const handleAddRule = (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,14 +102,16 @@ export function BillsAndAutomationView() {
         ? Math.max(0, Math.min(100, parseFloat(rulePctInput) || 0))
         : undefined;
 
-    addAllocationRule({
-      cutoffId: ruleCutoffId,
-      targetAccountId: targetId,
-      mode: ruleMode,
-      amountCents,
-      percentage,
-      enabled: true,
-    });
+    addAllocationRules([
+      {
+        cutoffId: ruleCutoffId,
+        targetAccountId: targetId,
+        mode: ruleMode,
+        amountCents,
+        percentage,
+        enabled: true,
+      },
+    ]);
     setRuleAmountInput("");
     setRulePctInput("");
   };
@@ -156,6 +163,7 @@ export function BillsAndAutomationView() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedControl
           layoutId="bills-subtab"
+          label="Section"
           value={subTab}
           onChange={setSubTab}
           options={[

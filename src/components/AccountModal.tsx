@@ -27,8 +27,14 @@ export function AccountModal({
   editingAccount,
   onClose,
 }: AccountModalProps) {
-  const { state, addAccount, updateAccount, archiveAccount, deleteAccount } =
-    useFinance();
+  const {
+    state,
+    addAccount,
+    updateAccount,
+    reconcileAccount,
+    setAccountArchived,
+    deleteAccount,
+  } = useFinance();
 
   const [name, setName] = useState("");
   const [role, setRole] = useState<AccountRole>("daily_expense");
@@ -82,15 +88,23 @@ export function AccountModal({
       name: trimmed,
       role,
       parentId: parentId || null,
-      balanceCents: cents,
       temporaryHoldNote: tempHoldNote.trim() || undefined,
       temporaryHoldTargetAccountId: tempHoldTargetId || null,
     };
 
-    if (editingAccount) {
-      updateAccount(editingAccount.id, payload);
-    } else {
-      addAccount(payload);
+    const saved = editingAccount
+      ? updateAccount(editingAccount.id, payload)
+      : addAccount({ ...payload, balanceCents: cents });
+    const result =
+      saved.ok && editingAccount && !editingAccount.isGroup
+        ? reconcileAccount({
+            accountId: editingAccount.id,
+            actualBalanceCents: cents,
+          })
+        : saved;
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
     onClose();
   };
@@ -214,8 +228,12 @@ export function AccountModal({
               <button
                 type="button"
                 onClick={() => {
-                  archiveAccount(editingAccount.id, !editingAccount.archived);
-                  onClose();
+                  const result = setAccountArchived(
+                    editingAccount.id,
+                    !editingAccount.archived
+                  );
+                  if (result.ok) onClose();
+                  else setError(result.error);
                 }}
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--apple-fill-subtle)] px-3 text-xs font-medium text-[var(--apple-text)] transition active:scale-95"
               >
@@ -225,8 +243,9 @@ export function AccountModal({
               <button
                 type="button"
                 onClick={() => {
-                  deleteAccount(editingAccount.id);
-                  onClose();
+                  const result = deleteAccount(editingAccount.id);
+                  if (result.ok) onClose();
+                  else setError(result.error);
                 }}
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--apple-red-subtle)] px-3 text-xs font-medium text-[var(--apple-red)] transition active:scale-95"
               >

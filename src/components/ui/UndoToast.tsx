@@ -13,7 +13,10 @@ interface UndoToastProps {
 
 export function UndoToast({ toast, onUndo, onDismiss }: UndoToastProps) {
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center px-4 md:bottom-6">
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-0 bottom-20 z-[60] flex justify-center px-4 md:bottom-6">
       <AnimatePresence mode="wait">
         {toast && (
           <motion.div
@@ -22,7 +25,7 @@ export function UndoToast({ toast, onUndo, onDismiss }: UndoToastProps) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={APPLE_SPRING}
-            className="pointer-events-auto flex items-center gap-3 rounded-full border border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] py-2.5 pl-4 pr-3 backdrop-blur-xl saturate-180 shadow-[0_6px_24px_rgba(0,0,0,0.14)]"
+            className="pointer-events-auto flex items-center gap-3 rounded-full border border-[var(--apple-divider)] bg-[var(--apple-surface-sheet)] py-2.5 pl-4 pr-3 backdrop-blur-xl backdrop-saturate-180 shadow-[0_6px_24px_rgba(0,0,0,0.14)]"
           >
             <span className="text-xs font-medium text-[var(--apple-text)] sm:text-[13px]">
               {toast.message}
@@ -31,7 +34,7 @@ export function UndoToast({ toast, onUndo, onDismiss }: UndoToastProps) {
               <button
                 type="button"
                 onClick={onUndo}
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--apple-blue-subtle)] px-2.5 py-1 text-xs font-semibold text-[var(--apple-blue)] transition hover:opacity-85 active:scale-95"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--apple-blue-subtle)] px-2.5 py-1 text-xs font-semibold text-[var(--apple-blue-text)] transition hover:opacity-85 active:scale-95"
               >
                 <RotateCcw className="h-3 w-3" strokeWidth={2} />
                 Undo

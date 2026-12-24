@@ -143,6 +143,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
           <SegmentedControl
             layoutId="settings-theme-toggle"
+            label="Theme"
             size="sm"
             value={state.settings.theme}
             onChange={(val) => updateSettings({ theme: val })}

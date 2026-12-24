@@ -15,6 +15,7 @@ import { useFinance } from "@/context/FinanceContext";
 import { useUndoToast } from "@/context/UndoToastContext";
 import { buildFinanceContextSnapshot } from "@/lib/ai/contextBuilder";
 import { ProposedAction } from "@/lib/ai/types";
+import { EXTERNAL_ACCOUNT_ID } from "@/lib/accounts";
 import { formatMoney } from "@/lib/currency";
 import { APPLE_SPRING } from "@/components/ui/MotionProvider";
 import {
@@ -45,7 +46,7 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
     state,
     dailyPace,
     addTransaction,
-    deleteTransaction,
+    deleteTransactions,
     addPlannedPurchase,
     deletePlannedPurchase,
     addPendingInflow,
@@ -111,97 +112,108 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  const executeAction = (action: ProposedAction) => {
-    if (actionStatuses[action.id] === "confirmed") return;
-
-    if (action.type === "LOG_EXPENSE") {
-      const tx = addTransaction({
-        type: "expense",
-        amountCents: action.amountCents,
-        accountId: action.accountId,
-        category: action.category,
-        note: action.note,
-        date: action.date,
-      });
-      setActionStatuses((prev) => ({ ...prev, [action.id]: "confirmed" }));
-      showToast({
-        message: `Logged −${formatMoney(action.amountCents, currencySymbol, locale)} from ${action.accountName}`,
-        onUndo: () => {
-          deleteTransaction(tx.id);
-          setActionStatuses((prev) => ({ ...prev, [action.id]: "pending" }));
-        },
-      });
-      return;
-    }
-
-    if (action.type === "LOG_TRANSFER") {
-      const tx = addTransaction({
-        type: "transfer",
-        amountCents: action.amountCents,
-        accountId: action.fromAccountId,
-        toAccountId: action.toAccountId,
-        externalSourceLabel:
-          action.fromAccountId === "external"
-            ? action.fromAccountName
-            : undefined,
-        category: "Transfer",
-        note: action.note,
-        date: action.date,
-      });
-      setActionStatuses((prev) => ({ ...prev, [action.id]: "confirmed" }));
-      showToast({
-        message: `Transferred ${formatMoney(action.amountCents, currencySymbol, locale)} → ${action.toAccountName}`,
-        onUndo: () => {
-          deleteTransaction(tx.id);
-          setActionStatuses((prev) => ({ ...prev, [action.id]: "pending" }));
-        },
-      });
-      return;
-    }
-
-    if (action.type === "ADD_PLANNED_PURCHASE") {
-      const created = addPlannedPurchase({
-        name: action.name,
-        amountCents: action.amountCents,
-        status: action.status,
-        note: action.note || undefined,
-      });
-      setActionStatuses((prev) => ({ ...prev, [action.id]: "confirmed" }));
-      showToast({
-        message: `Added planned item "${action.name}"`,
-        onUndo: () => {
-          deletePlannedPurchase(created.id);
-          setActionStatuses((prev) => ({ ...prev, [action.id]: "pending" }));
-        },
-      });
-      return;
-    }
-
-    if (action.type === "ADD_PENDING_INFLOW") {
-      const created = addPendingInflow({
-        source: action.source,
-        amountCents: action.amountCents,
-        expectedDate: action.expectedDate,
-        note: action.note || undefined,
-      });
-      setActionStatuses((prev) => ({ ...prev, [action.id]: "confirmed" }));
-      showToast({
-        message: `Tracked pending inflow from ${action.source}`,
-        onUndo: () => {
-          deletePendingInflow(created.id);
-          setActionStatuses((prev) => ({ ...prev, [action.id]: "pending" }));
-        },
-      });
+  /** Applies one confirmed proposal. Returns how to undo it, or the reason it failed. */
+  const applyAction = (
+    action: ProposedAction
+  ): { undo: () => void; message: string } | { error: string } => {
+    const amount = formatMoney(action.amountCents, currencySymbol, locale);
+    switch (action.type) {
+      case "LOG_EXPENSE": {
+        const result = addTransaction({
+          type: "expense",
+          amountCents: action.amountCents,
+          accountId: action.accountId,
+          category: action.category,
+          note: action.note,
+          date: action.date,
+        });
+        return result.ok
+          ? {
+              undo: () => deleteTransactions([result.value.id]),
+              message: `Logged −${amount} from ${action.accountName}`,
+            }
+          : result;
+      }
+      case "LOG_TRANSFER": {
+        const result = addTransaction({
+          type: "transfer",
+          amountCents: action.amountCents,
+          accountId: action.fromAccountId,
+          toAccountId: action.toAccountId,
+          ...(action.fromAccountId === EXTERNAL_ACCOUNT_ID
+            ? { externalSourceLabel: action.fromAccountName }
+            : {}),
+          category: "Transfer",
+          note: action.note,
+          date: action.date,
+        });
+        return result.ok
+          ? {
+              undo: () => deleteTransactions([result.value.id]),
+              message: `Transferred ${amount} to ${action.toAccountName}`,
+            }
+          : result;
+      }
+      case "ADD_PLANNED_PURCHASE": {
+        const result = addPlannedPurchase({
+          name: action.name,
+          amountCents: action.amountCents,
+          status: action.status,
+          note: action.note || undefined,
+        });
+        return result.ok
+          ? {
+              undo: () => deletePlannedPurchase(result.value.id),
+              message: `Added "${action.name}" to planned items`,
+            }
+          : result;
+      }
+      case "ADD_PENDING_INFLOW": {
+        const result = addPendingInflow({
+          source: action.source,
+          amountCents: action.amountCents,
+          expectedDate: action.expectedDate,
+          note: action.note || undefined,
+        });
+        return result.ok
+          ? {
+              undo: () => deletePendingInflow(result.value.id),
+              message: `Tracking ${amount} from ${action.source}`,
+            }
+          : result;
+      }
     }
   };
 
-  const confirmAllActions = (actions: ProposedAction[]) => {
-    const pending = actions.filter(
-      (a) => (actionStatuses[a.id] ?? "pending") === "pending"
-    );
-    for (const act of pending) {
-      executeAction(act);
+  /** One toast covers every action confirmed together, so Undo reverses all of them. */
+  const confirmActions = (actions: ProposedAction[]) => {
+    const applied: Array<{ id: string; undo: () => void; message: string }> = [];
+    let failure: string | null = null;
+    for (const action of actions) {
+      if ((actionStatuses[action.id] ?? "pending") !== "pending") continue;
+      const outcome = applyAction(action);
+      if ("error" in outcome) failure = outcome.error;
+      else applied.push({ id: action.id, ...outcome });
     }
+    setErrorMsg(failure);
+    if (applied.length === 0) return;
+
+    const setAll = (status: ProposalStatus) =>
+      setActionStatuses((prev) => ({
+        ...prev,
+        ...Object.fromEntries(applied.map((a) => [a.id, status])),
+      }));
+    setAll("confirmed");
+    showToast({
+      message:
+        applied.length === 1
+          ? applied[0].message
+          : `Confirmed ${applied.length} actions`,
+      onUndo: () => {
+        for (const action of applied) action.undo();
+        setAll("pending");
+      },
+    });
   };
 
   const sendMessage = async (textOverride?: string) => {
@@ -292,7 +304,7 @@ export function AssistantDrawer({ open, onClose }: AssistantDrawerProps) {
             transition={APPLE_SPRING}
             role="dialog"
             aria-label="Gemini Finance Assistant"
-            className="relative z-10 flex h-[88vh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] backdrop-blur-xl saturate-180 sm:h-screen sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0"
+            className="relative z-10 flex h-[88vh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] backdrop-blur-xl backdrop-saturate-180 sm:h-screen sm:max-w-md sm:rounded-none sm:border-l sm:border-t-0"
           >
             {/* Mobile grabber */}
             <div className="flex justify-center pt-2.5 sm:hidden">
@@ -436,7 +448,7 @@ GEMINI_THINKING_LEVEL=MEDIUM`}
                             <button
                               type="button"
                               onClick={() =>
-                                confirmAllActions(msg.proposedActions!)
+                                confirmActions(msg.proposedActions!)
                               }
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--apple-blue-subtle)] px-3 py-1 text-xs font-semibold text-[var(--apple-blue)] transition hover:opacity-85 active:scale-95"
                             >
@@ -450,7 +462,7 @@ GEMINI_THINKING_LEVEL=MEDIUM`}
                             key={act.id}
                             action={act}
                             status={actionStatuses[act.id] ?? "pending"}
-                            onConfirm={() => executeAction(act)}
+                            onConfirm={() => confirmActions([act])}
                             onDismiss={() =>
                               setActionStatuses((prev) => ({
                                 ...prev,

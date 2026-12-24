@@ -25,10 +25,11 @@ const TYPE_META: Record<
   transfer: { label: "Transfer", variant: "accent" },
   income: { label: "Income", variant: "positive" },
   bill_paid: { label: "Bill Paid", variant: "warning" },
+  adjustment: { label: "Adjustment", variant: "neutral" },
 };
 
 export function LedgerView({ onOpenQuickLog }: LedgerViewProps) {
-  const { state, addTransaction, updateTransaction, deleteTransaction } =
+  const { state, restoreTransactions, updateTransaction, deleteTransactions } =
     useFinance();
   const { showToast } = useUndoToast();
   const { currencySymbol } = state.settings;
@@ -108,15 +109,10 @@ export function LedgerView({ onOpenQuickLog }: LedgerViewProps) {
   };
 
   const handleDeleteWithUndo = (tx: Transaction) => {
-    deleteTransaction(tx.id);
+    deleteTransactions([tx.id]);
     showToast({
       message: `Deleted ${tx.category}`,
-      onUndo: () => {
-        const { id: _id, createdAt: _createdAt, ...rest } = tx;
-        void _id;
-        void _createdAt;
-        addTransaction(rest);
-      },
+      onUndo: () => restoreTransactions([tx]),
     });
   };
 
@@ -127,6 +123,7 @@ export function LedgerView({ onOpenQuickLog }: LedgerViewProps) {
         <div className="overflow-x-auto">
           <SegmentedControl
             layoutId="ledger-type-filter"
+            label="Entry type"
             size="sm"
             value={typeFilter}
             onChange={setTypeFilter}

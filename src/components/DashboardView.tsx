@@ -30,7 +30,7 @@ export function DashboardView({
   onOpenSettings,
   onOpenQuickLog,
 }: DashboardViewProps) {
-  const { state, dailyPace, activeCashCents, pendingInflowsTotalCents } =
+  const { state, dailyPace, cash, pendingInflowsTotalCents } =
     useFinance();
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -102,7 +102,7 @@ export function DashboardView({
   }, [state.accounts, activeAccounts, showArchived]);
 
   const pendingCount = state.pendingInflows.filter(
-    (i) => i.status === "WAITING ON EXTERNAL PARTY"
+    (i) => i.status !== "COMPLETED"
   ).length;
 
   const toggleExpand = (id: string) => {
@@ -247,7 +247,7 @@ export function DashboardView({
               Total Active Cash
             </span>
             <div className="mt-3">
-              <Money cents={activeCashCents} size="lg" animate />
+              <Money cents={cash.activeCents} size="lg" animate />
             </div>
             <div className="mt-2 text-xs text-[var(--apple-text-secondary)]">
               {activeAccounts.length} active account

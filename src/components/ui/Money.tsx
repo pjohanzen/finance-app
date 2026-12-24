@@ -41,10 +41,10 @@ const SIZE_CLASSES: Record<MoneySize, string> = {
 const TONE_CLASSES: Record<MoneyTone, string> = {
   default: "text-[var(--apple-text)]",
   muted: "text-[var(--apple-text-secondary)]",
-  positive: "text-[var(--apple-green)]",
-  negative: "text-[var(--apple-red)]",
-  warning: "text-[var(--apple-orange)]",
-  accent: "text-[var(--apple-blue)]",
+  positive: "text-[var(--apple-green-text)]",
+  negative: "text-[var(--apple-red-text)]",
+  warning: "text-[var(--apple-orange-text)]",
+  accent: "text-[var(--apple-blue-text)]",
 };
 
 export function Money({
@@ -86,19 +86,20 @@ export function Money({
   const isNegative = valueToRender < 0;
   const absAmount = Math.abs(valueToRender) / 100;
 
-  let formatted: string;
+  let wholePart: string;
+  let fracPart: string;
   try {
-    formatted = new Intl.NumberFormat(loc, {
+    const parts = new Intl.NumberFormat(loc, {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    }).format(absAmount);
+    }).formatToParts(absAmount);
+    const decimalAt = parts.findIndex((p) => p.type === "decimal");
+    wholePart = parts.slice(0, decimalAt).map((p) => p.value).join("");
+    fracPart = parts.slice(decimalAt).map((p) => p.value).join("");
   } catch {
-    formatted = absAmount.toFixed(2);
+    [wholePart, fracPart] = absAmount.toFixed(2).split(".");
+    fracPart = `.${fracPart}`;
   }
-
-  const decimalIdx = formatted.lastIndexOf(".");
-  const wholePart = decimalIdx >= 0 ? formatted.slice(0, decimalIdx) : formatted;
-  const fracPart = decimalIdx >= 0 ? formatted.slice(decimalIdx) : ".00";
 
   let prefix = "";
   if (sign === "minus") {

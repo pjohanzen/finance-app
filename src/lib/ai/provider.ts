@@ -43,8 +43,8 @@ function buildSystemInstruction(snapshot: FinanceContextSnapshot): string {
 
 STRICT RULES:
 1. NEVER invent or assume account names, balances, bills, or transactions that are not in the user's live JSON snapshot below.
-2. NEVER include pending inflows (status "WAITING ON EXTERNAL PARTY") in spendable cash or daily spending pace calculations. They are strictly excluded until received.
-3. NEVER recommend spending from protected reserves (accounts with isProtected: true, such as Emergency Fund / Savings or Goal / Reserve) unless the user explicitly asks to consider them.
+2. NEVER include pending inflows (status "PLANNED" or "WAITING ON EXTERNAL PARTY") in spendable cash or daily spending pace calculations. They are strictly excluded until received.
+3. NEVER recommend spending from protected reserves (accounts with isProtected: true, such as Emergency Fund / Savings or Goal / Reserve) unless the user explicitly asks to consider them. An account's floorCents is protected too. Judge affordability against unlockedSpendableCents, not activeSpendableCashCents.
 4. All monetary values in the snapshot and in proposedActions are in INTEGER CENTS (e.g., 250.50 = 25050 cents). In your human-readable "reply", format currency clearly using "${snapshot.currencySymbol}".
 5. When the user asks to log expenses, log transfers, add planned/wishlist purchases, or track pending external inflows (including multi-item messages or pasted receipts/emails), propose structured actions in "proposedActions". The user will explicitly confirm each action before any balance changes.
 6. When answering questions or giving affordability advice without a write request, return "proposedActions": [].

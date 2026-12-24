@@ -1,5 +1,6 @@
 import { Account } from "@/types/finance";
 import { DailyPaceResult } from "@/lib/paySchedule";
+import { getCashSummary, getSpendableCents } from "@/lib/accounts";
 
 export type PurchaseVerdict =
   | "AFFORDABLE_DISCRETIONARY"
@@ -25,7 +26,8 @@ export interface PurchaseEvaluation {
 
 /**
  * Evaluates a planned or ad-hoc purchase against Discretionary / Wants and Daily Expense pools
- * without touching protected Emergency Fund / Savings or Goal / Reserve accounts.
+ * without touching protected Emergency Fund / Savings or Goal / Reserve accounts, or any
+ * account's protected floor.
  */
 export function evaluatePurchase(params: {
   itemAmountCents: number;
@@ -36,21 +38,10 @@ export function evaluatePurchase(params: {
   const { itemAmountCents, accounts, dailyPace, minDailyPaceCents } = params;
   const amount = Math.max(0, Math.round(itemAmountCents));
 
-  const activeAccounts = accounts.filter((a) => !a.archived);
-
-  const discretionaryBalanceCents = activeAccounts
-    .filter((a) => a.role === "discretionary")
-    .reduce((sum, a) => sum + Math.max(0, a.balanceCents), 0);
-
-  const dailyBalanceCents = activeAccounts
-    .filter((a) => a.role === "daily_expense")
-    .reduce((sum, a) => sum + Math.max(0, a.balanceCents), 0);
-
-  const protectedBalanceCents = activeAccounts
-    .filter(
-      (a) => a.role === "emergency_savings" || a.role === "goal_reserve"
-    )
-    .reduce((sum, a) => sum + Math.max(0, a.balanceCents), 0);
+  // Floors count as protected: only money above them is spendable.
+  const discretionaryBalanceCents = getSpendableCents(accounts, "discretionary");
+  const dailyBalanceCents = getSpendableCents(accounts, "daily_expense");
+  const protectedBalanceCents = getCashSummary(accounts).protectedCents;
 
   const currentDailyPaceCents = dailyPace.dailyPaceCents;
   const effectiveDays = Math.max(1, dailyPace.effectiveDays || 1);

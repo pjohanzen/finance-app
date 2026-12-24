@@ -17,6 +17,8 @@ interface SegmentedControlProps<T extends string> {
   size?: "sm" | "md";
   fullWidth?: boolean;
   className?: string;
+  /** Says what the options choose between, for screen readers. */
+  label: string;
 }
 
 export function SegmentedControl<T extends string>({
@@ -27,10 +29,12 @@ export function SegmentedControl<T extends string>({
   size = "md",
   fullWidth = false,
   className = "",
+  label,
 }: SegmentedControlProps<T>) {
   return (
     <div
-      role="tablist"
+      role="group"
+      aria-label={label}
       className={`relative inline-flex items-center rounded-[10px] bg-[var(--apple-fill-subtle)] p-[3px] ${
         fullWidth ? "w-full" : ""
       } ${className}`}
@@ -41,15 +45,14 @@ export function SegmentedControl<T extends string>({
           <button
             key={opt.value}
             type="button"
-            role="tab"
-            aria-selected={active}
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={`relative z-10 flex items-center justify-center rounded-[8px] font-medium transition-colors active:scale-[0.98] ${
               fullWidth ? "flex-1" : ""
             } ${
               size === "sm"
-                ? "min-h-[30px] px-2.5 text-xs"
-                : "min-h-[34px] px-3.5 text-xs sm:text-[13px]"
+                ? "min-h-[38px] px-2.5 text-xs sm:min-h-[30px]"
+                : "min-h-[38px] px-3.5 text-xs sm:min-h-[34px] sm:text-[13px]"
             } ${
               active
                 ? "text-[var(--apple-text)]"

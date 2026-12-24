@@ -17,18 +17,15 @@ import {
   formatMoney,
   parseAmountToCents,
 } from "@/lib/currency";
-import { PendingInflow, PlannedPurchaseStatus } from "@/types/finance";
+import { PendingInflow } from "@/types/finance";
 import { Money } from "@/components/ui/Money";
 import { GroupedList, GroupedRow } from "@/components/ui/GroupedList";
 import { SheetModal } from "@/components/ui/SheetModal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { APPLE_SPRING } from "@/components/ui/MotionProvider";
 
-const PURCHASE_STATUSES: PlannedPurchaseStatus[] = [
-  "PLANNED",
-  "WAITING",
-  "PURCHASED",
-];
+type OpenPurchaseStatus = "PLANNED" | "WAITING";
+const PURCHASE_STATUSES: OpenPurchaseStatus[] = ["PLANNED", "WAITING"];
 
 export function PlannedAndInflowsView() {
   const {
@@ -74,7 +71,7 @@ export function PlannedAndInflowsView() {
   const [itemName, setItemName] = useState("");
   const [itemAmount, setItemAmount] = useState("");
   const [itemStatus, setItemStatus] =
-    useState<PlannedPurchaseStatus>("PLANNED");
+    useState<OpenPurchaseStatus>("PLANNED");
   const [itemNote, setItemNote] = useState("");
 
   // Pending inflow form
@@ -214,7 +211,19 @@ export function PlannedAndInflowsView() {
       return;
     }
 
-    receivePendingInflow(receivingInflow.id, allocations, selectedPurchaseIds);
+    const result = receivePendingInflow({
+      id: receivingInflow.id,
+      receivedCents: totalAllocated,
+      splits: allocations,
+      purchases: selectedPurchaseIds.map((purchaseId) => ({
+        purchaseId,
+        accountId: allocations[0].accountId,
+      })),
+    });
+    if (!result.ok) {
+      setRouteError(result.error);
+      return;
+    }
     showToast({
       message: `Received ${formatMoney(totalAllocated, currencySymbol, locale)} from ${receivingInflow.source}`,
     });
@@ -222,10 +231,10 @@ export function PlannedAndInflowsView() {
   };
 
   const waitingInflows = state.pendingInflows.filter(
-    (i) => i.status === "WAITING ON EXTERNAL PARTY"
+    (i) => i.status !== "COMPLETED"
   );
   const receivedInflows = state.pendingInflows.filter(
-    (i) => i.status === "RECEIVED"
+    (i) => i.status === "COMPLETED"
   );
 
   return (
@@ -432,7 +441,7 @@ export function PlannedAndInflowsView() {
                 <select
                   value={itemStatus}
                   onChange={(e) =>
-                    setItemStatus(e.target.value as PlannedPurchaseStatus)
+                    setItemStatus(e.target.value as OpenPurchaseStatus)
                   }
                   className="min-h-[36px] rounded-xl border border-[var(--apple-divider)] bg-[var(--apple-canvas)] px-2.5 text-xs focus:outline-none"
                 >
@@ -513,7 +522,7 @@ export function PlannedAndInflowsView() {
                         value={item.status}
                         onChange={(e) =>
                           updatePlannedPurchase(item.id, {
-                            status: e.target.value as PlannedPurchaseStatus,
+                            status: e.target.value as OpenPurchaseStatus,
                           })
                         }
                         className="rounded-lg border border-[var(--apple-divider)] bg-[var(--apple-canvas)] px-1.5 py-1 text-[11px] focus:outline-none"

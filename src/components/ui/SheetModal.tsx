@@ -1,18 +1,76 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
+import { IconButton } from "@/components/ui/Button";
 import { APPLE_SPRING } from "@/components/ui/MotionProvider";
 
 interface SheetModalProps {
   open: boolean;
   onClose: () => void;
-  title?: string;
+  /** Names the dialog. Also shown in the header unless headerLeft replaces it. */
+  title: string;
   subtitle?: string;
   maxWidthClass?: string;
   headerLeft?: React.ReactNode;
   children: React.ReactNode;
+}
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keeps keyboard focus inside an open dialog, closes it on Escape, stops the page
+ * behind from scrolling, and returns focus to where it was on close.
+ */
+export function useDialogBehavior(
+  open: boolean,
+  onClose: () => void,
+  ref: React.RefObject<HTMLElement | null>
+) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // A field with autoFocus has already taken focus by now. Leave it there.
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !ref.current) return;
+      const items = [
+        ...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE),
+      ].filter((el) => el.offsetParent !== null);
+      const first = items[0];
+      const last = items.at(-1);
+      if (!first || !last) return;
+      const active = document.activeElement;
+      const isOutside = !ref.current.contains(active);
+      if (e.shiftKey && (active === first || active === ref.current || isOutside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || isOutside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus?.();
+    };
+  }, [open, ref]);
 }
 
 export function SheetModal({
@@ -24,20 +82,13 @@ export function SheetModal({
   headerLeft,
   children,
 }: SheetModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDialogBehavior(open, onClose, panelRef);
 
   return (
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-          {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -47,53 +98,50 @@ export function SheetModal({
             className="fixed inset-0 bg-black/45"
           />
 
-          {/* Responsive Sheet (Bottom Sheet on mobile, Centered Sheet on desktop) */}
+          {/* Bottom sheet on phones, centered dialog from sm up */}
           <motion.div
+            ref={panelRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: 36, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.98 }}
             transition={APPLE_SPRING}
             role="dialog"
             aria-modal="true"
-            className={`relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface-translucent)] backdrop-blur-xl saturate-180 sm:rounded-2xl ${maxWidthClass}`}
+            aria-label={title}
+            className={`relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--apple-divider)] bg-[var(--apple-surface-sheet)] outline-none backdrop-blur-xl backdrop-saturate-[1.8] sm:rounded-2xl ${maxWidthClass}`}
           >
-            {/* Mobile grabber handle */}
             <div className="flex justify-center pt-2.5 sm:hidden">
               <span className="h-1 w-9 rounded-full bg-[var(--apple-fill)]" />
             </div>
 
-            {/* Sheet Header */}
-            {(title || headerLeft) && (
-              <div className="flex items-center justify-between gap-3 border-b border-[var(--apple-divider)] px-5 py-3.5">
-                <div className="min-w-0 flex-1">
-                  {headerLeft ? (
-                    headerLeft
-                  ) : (
-                    <>
-                      <h2 className="truncate text-base font-semibold tracking-tight text-[var(--apple-text)]">
-                        {title}
-                      </h2>
-                      {subtitle && (
-                        <p className="mt-0.5 truncate text-xs text-[var(--apple-text-secondary)]">
-                          {subtitle}
-                        </p>
-                      )}
-                    </>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close sheet"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--apple-fill-subtle)] text-[var(--apple-text-secondary)] transition hover:text-[var(--apple-text)] active:scale-95"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.75} />
-                </button>
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--apple-divider)] px-5 py-3">
+              <div className="min-w-0 flex-1">
+                {headerLeft ?? (
+                  <>
+                    <h2 className="truncate text-base font-semibold tracking-tight text-[var(--apple-text)]">
+                      {title}
+                    </h2>
+                    {subtitle && (
+                      <p className="mt-0.5 truncate text-xs text-[var(--apple-text-secondary)]">
+                        {subtitle}
+                      </p>
+                    )}
+                  </>
+                )}
               </div>
-            )}
+              <IconButton
+                label="Close"
+                onClick={onClose}
+                className="bg-[var(--apple-fill-subtle)]"
+              >
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </IconButton>
+            </div>
 
-            {/* Sheet Body */}
-            <div className="overflow-y-auto px-5 py-4">{children}</div>
+            <div className="overflow-y-auto overscroll-contain px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              {children}
+            </div>
           </motion.div>
         </div>
       )}
