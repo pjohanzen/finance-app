@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { ChevronDown, ChevronUp, Pencil, Plus } from "lucide-react";
 import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
@@ -9,6 +9,7 @@ import { sortRulesByPriority } from "@/lib/allocationEngine";
 import { AllocationRule, PayCutoff } from "@/types/finance";
 import { CutoffSheet } from "@/components/bills/CutoffSheet";
 import { RuleSheet } from "@/components/bills/RuleSheet";
+import { useSheet } from "@/components/bills/useSheet";
 import { Button, IconButton } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { AccountField, SelectField } from "@/components/ui/Field";
@@ -17,16 +18,24 @@ import { Switch } from "@/components/ui/Switch";
 
 const plusIcon = <Plus className="h-4 w-4" strokeWidth={1.75} />;
 
-export function PayPlan() {
+export function PayPlan({
+  onProblem,
+}: {
+  onProblem: (error: string | null) => void;
+}) {
   return (
     <div className="space-y-6">
-      <PayDates />
-      <Rules />
+      <PayDates onProblem={onProblem} />
+      <Rules onProblem={onProblem} />
     </div>
   );
 }
 
-function PayDates() {
+function PayDates({
+  onProblem,
+}: {
+  onProblem: (error: string | null) => void;
+}) {
   const {
     state,
     usableAccounts,
@@ -35,13 +44,7 @@ function PayDates() {
     setPayrollAccount,
   } = useFinance();
   const { cutoffs, delayBufferDays } = state.paySchedule;
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [editing, setEditing] = useState<PayCutoff | null>(null);
-
-  const open = (cutoff: PayCutoff | null) => {
-    setEditing(cutoff);
-    setSheetOpen(true);
-  };
+  const sheet = useSheet<"edit", PayCutoff>();
 
   return (
     <>
@@ -54,16 +57,21 @@ function PayDates() {
               <div className="flex flex-wrap justify-center gap-2">
                 <Button
                   size="sm"
-                  onClick={() =>
-                    addCutoffs([
+                  onClick={() => {
+                    const result = addCutoffs([
                       { label: "1st Cutoff", dayOfMonth: 1 },
                       { label: "16th Cutoff", dayOfMonth: 16 },
-                    ])
-                  }
+                    ]);
+                    onProblem(result.ok ? null : result.error);
+                  }}
                 >
                   Use 1st and 16th
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => open(null)}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => sheet.open("edit", null)}
+                >
                   Add Another Day
                 </Button>
               </div>
@@ -83,7 +91,7 @@ function PayDates() {
                 </div>
                 <IconButton
                   label={`Edit ${cutoff.label}`}
-                  onClick={() => open(cutoff)}
+                  onClick={() => sheet.open("edit", cutoff)}
                 >
                   <Pencil className="h-4 w-4" strokeWidth={1.75} />
                 </IconButton>
@@ -94,7 +102,7 @@ function PayDates() {
                 size="sm"
                 variant="plain"
                 icon={plusIcon}
-                onClick={() => open(null)}
+                onClick={() => sheet.open("edit", null)}
               >
                 Add Pay Date
               </Button>
@@ -128,27 +136,26 @@ function PayDates() {
       </div>
 
       <CutoffSheet
-        open={sheetOpen}
-        cutoff={editing}
-        onClose={() => setSheetOpen(false)}
+        open={sheet.kind === "edit"}
+        openId={sheet.openId}
+        cutoff={sheet.item}
+        onClose={sheet.close}
       />
     </>
   );
 }
 
-function Rules() {
+function Rules({
+  onProblem,
+}: {
+  onProblem: (error: string | null) => void;
+}) {
   const { state, usableAccounts, updateAllocationRule, moveAllocationRule } =
     useFinance();
   const { money } = useFormat();
   const { cutoffs } = state.paySchedule;
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [editing, setEditing] = useState<AllocationRule | null>(null);
+  const sheet = useSheet<"edit", AllocationRule>();
   const rules = sortRulesByPriority(state.allocationRules);
-
-  const open = (rule: AllocationRule | null) => {
-    setEditing(rule);
-    setSheetOpen(true);
-  };
 
   const describe = (rule: AllocationRule) => {
     switch (rule.mode) {
@@ -185,7 +192,7 @@ function Rules() {
             description="Rules decide where each payout goes. Put savings first to pay yourself first."
             action={
               usableAccounts.length > 0 && (
-                <Button size="sm" onClick={() => open(null)}>
+                <Button size="sm" onClick={() => sheet.open("edit", null)}>
                   Add Rule
                 </Button>
               )
@@ -227,32 +234,41 @@ function Rules() {
                         {target?.archived && " · Archived, so it is skipped"}
                       </div>
                     </div>
-                    <div className="-mr-2 flex w-full items-center justify-end sm:w-auto">
+                    <div className="-mr-2 flex w-full items-center justify-end sm:ml-auto sm:w-auto">
                       <IconButton
                         label={`Move ${name} up`}
                         disabled={!canSwap(index, index - 1)}
-                        onClick={() => moveAllocationRule(rule.id, "up")}
+                        onClick={() => {
+                          const result = moveAllocationRule(rule.id, "up");
+                          onProblem(result.ok ? null : result.error);
+                        }}
                       >
                         <ChevronUp className="h-4 w-4" strokeWidth={1.75} />
                       </IconButton>
                       <IconButton
                         label={`Move ${name} down`}
                         disabled={!canSwap(index, index + 1)}
-                        onClick={() => moveAllocationRule(rule.id, "down")}
+                        onClick={() => {
+                          const result = moveAllocationRule(rule.id, "down");
+                          onProblem(result.ok ? null : result.error);
+                        }}
                       >
                         <ChevronDown className="h-4 w-4" strokeWidth={1.75} />
                       </IconButton>
                       <IconButton
                         label={`Edit rule for ${name}`}
-                        onClick={() => open(rule)}
+                        onClick={() => sheet.open("edit", rule)}
                       >
                         <Pencil className="h-4 w-4" strokeWidth={1.75} />
                       </IconButton>
                       <Switch
                         checked={rule.enabled}
-                        onChange={(enabled) =>
-                          updateAllocationRule(rule.id, { enabled })
-                        }
+                        onChange={(enabled) => {
+                          const result = updateAllocationRule(rule.id, {
+                            enabled,
+                          });
+                          onProblem(result.ok ? null : result.error);
+                        }}
                         label={`Rule for ${name} is on`}
                       />
                     </div>
@@ -265,7 +281,7 @@ function Rules() {
                 size="sm"
                 variant="plain"
                 icon={plusIcon}
-                onClick={() => open(null)}
+                onClick={() => sheet.open("edit", null)}
               >
                 Add Rule
               </Button>
@@ -279,9 +295,11 @@ function Rules() {
         </InlineAlert>
       )}
       <RuleSheet
-        open={sheetOpen}
-        rule={editing}
-        onClose={() => setSheetOpen(false)}
+        open={sheet.kind === "edit"}
+        openId={sheet.openId}
+        rule={sheet.item}
+        onClose={sheet.close}
+        onProblem={onProblem}
       />
     </>
   );

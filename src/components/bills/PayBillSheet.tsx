@@ -1,27 +1,32 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
-import { getOutflowRisk } from "@/lib/accounts";
+import { getAccountLabel, getOutflowRisk } from "@/lib/accounts";
 import { getBillStatus } from "@/lib/bills";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
-import { parseISODate } from "@/lib/dates";
+import { isValidISODate, parseISODate } from "@/lib/dates";
 import { Bill } from "@/types/finance";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, InlineAlert } from "@/components/ui/Feedback";
 import { AccountField, DateField, MoneyField } from "@/components/ui/Field";
 import { SheetModal } from "@/components/ui/SheetModal";
+import { useFieldErrors } from "@/components/ui/useFieldErrors";
 
 export function PayBillSheet({
   open,
+  openId,
   bill,
   onClose,
+  onProblem,
 }: {
   open: boolean;
+  openId: number;
   bill: Bill | null;
   onClose: () => void;
+  onProblem: (error: string | null) => void;
 }) {
   return (
     <SheetModal
@@ -30,12 +35,27 @@ export function PayBillSheet({
       title={bill ? `Pay ${bill.name}` : "Pay bill"}
       maxWidthClass="sm:max-w-md"
     >
-      {bill && <PayBillForm bill={bill} onClose={onClose} />}
+      {bill && (
+        <PayBillForm
+          key={openId}
+          bill={bill}
+          onClose={onClose}
+          onProblem={onProblem}
+        />
+      )}
     </SheetModal>
   );
 }
 
-function PayBillForm({ bill, onClose }: { bill: Bill; onClose: () => void }) {
+function PayBillForm({
+  bill,
+  onClose,
+  onProblem,
+}: {
+  bill: Bill;
+  onClose: () => void;
+  onProblem: (error: string | null) => void;
+}) {
   const {
     state,
     today,
@@ -47,13 +67,15 @@ function PayBillForm({ bill, onClose }: { bill: Bill; onClose: () => void }) {
   } = useFinance();
   const { showToast } = useUndoToast();
   const { money, date: formatDate } = useFormat();
+  const { errors, setErrors, clearError } = useFieldErrors();
   const [amount, setAmount] = useState(centsToInputValue(bill.amountCents));
   const [date, setDate] = useState(today);
   const [accountId, setAccountId] = useState(
     (usableAccounts.find((a) => a.role === "bills") ?? usableAccounts[0])?.id ??
       ""
   );
-  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const saved = useRef(false);
 
   if (usableAccounts.length === 0) {
     return (
@@ -71,32 +93,53 @@ function PayBillForm({ bill, onClose }: { bill: Bill; onClose: () => void }) {
   });
   const amountCents = parseAmountToCents(amount) ?? 0;
   const account = usableAccounts.find((a) => a.id === accountId);
+  const accountLabel = account
+    ? getAccountLabel(account, state.accounts)
+    : "";
   const risk = account ? getOutflowRisk(account, amountCents) : "none";
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (saved.current) return;
+    const found = {
+      accountId: account ? undefined : "Choose an active account.",
+      amount: amountCents > 0 ? undefined : "Enter an amount greater than 0.",
+      date: isValidISODate(date) ? undefined : "Enter a valid date.",
+    };
+    setErrors(found);
+    if (Object.values(found).some(Boolean)) return;
+
     const result = payBill({ billId: bill.id, accountId, date, amountCents });
     if (!result.ok) {
-      setError(result.error);
+      setFormError(result.error);
       return;
     }
+    saved.current = true;
     showToast({
       message: `Paid ${money(amountCents)} for ${bill.name}`,
-      onUndo: () => deleteTransactions([result.value.id]),
+      onUndo: () => {
+        const undone = deleteTransactions([result.value.id]);
+        onProblem(undone.ok ? null : undone.error);
+      },
     });
     onClose();
   };
 
   const handleSkip = () => {
+    if (saved.current) return;
     const result = skipBillPeriod(bill.id);
     if (!result.ok) {
-      setError(result.error);
+      setFormError(result.error);
       return;
     }
+    saved.current = true;
     const { skipped, previous } = result.value;
     showToast({
       message: `Skipped ${bill.name} for ${formatDate(skipped)}`,
-      onUndo: () => updateBill(bill.id, { settledThrough: previous }),
+      onUndo: () => {
+        const restored = updateBill(bill.id, { settledThrough: previous });
+        onProblem(restored.ok ? null : restored.error);
+      },
     });
     onClose();
   };
@@ -118,34 +161,43 @@ function PayBillForm({ bill, onClose }: { bill: Bill; onClose: () => void }) {
       <AccountField
         label="From"
         value={accountId}
-        onChange={(e) => setAccountId(e.target.value)}
+        error={errors.accountId}
+        onChange={(e) => {
+          setAccountId(e.target.value);
+          clearError("accountId");
+          setFormError(null);
+        }}
       />
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <MoneyField
           label="Amount"
           value={amount}
+          error={errors.amount}
           onChange={(e) => {
             setAmount(e.target.value);
-            setError(null);
+            clearError("amount");
+            setFormError(null);
           }}
         />
         <DateField
           label="Date"
           value={date}
+          error={errors.date}
           onChange={(e) => {
             setDate(e.target.value);
-            setError(null);
+            clearError("date");
+            setFormError(null);
           }}
         />
       </div>
       {account && risk !== "none" && (
         <InlineAlert tone="warning">
           {risk === "goes_negative"
-            ? `${account.name} holds ${money(account.balanceCents)}, so this overdraws it.`
-            : `This takes ${account.name} below its ${money(account.floorCents ?? 0)} floor.`}
+            ? `${accountLabel} holds ${money(account.balanceCents)}, so this overdraws it.`
+            : `This takes ${accountLabel} below its ${money(account.floorCents ?? 0)} floor.`}
         </InlineAlert>
       )}
-      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
       <div className="flex justify-end gap-2">
         <Button variant="plain" onClick={onClose}>
           Cancel
