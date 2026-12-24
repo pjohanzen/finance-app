@@ -1,0 +1,72 @@
+"use client";
+
+import React from "react";
+import { motion } from "framer-motion";
+import { APPLE_SPRING } from "@/components/ui/MotionProvider";
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+interface SegmentedControlProps<T extends string> {
+  options: Array<SegmentedOption<T>>;
+  value: T;
+  onChange: (value: T) => void;
+  layoutId: string;
+  size?: "sm" | "md";
+  fullWidth?: boolean;
+  className?: string;
+}
+
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  layoutId,
+  size = "md",
+  fullWidth = false,
+  className = "",
+}: SegmentedControlProps<T>) {
+  return (
+    <div
+      role="tablist"
+      className={`relative inline-flex items-center rounded-[10px] bg-[var(--apple-fill-subtle)] p-[3px] ${
+        fullWidth ? "w-full" : ""
+      } ${className}`}
+    >
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(opt.value)}
+            className={`relative z-10 flex items-center justify-center rounded-[8px] font-medium transition-colors active:scale-[0.98] ${
+              fullWidth ? "flex-1" : ""
+            } ${
+              size === "sm"
+                ? "min-h-[30px] px-2.5 text-xs"
+                : "min-h-[34px] px-3.5 text-xs sm:text-[13px]"
+            } ${
+              active
+                ? "text-[var(--apple-text)]"
+                : "text-[var(--apple-text-secondary)] hover:text-[var(--apple-text)]"
+            }`}
+          >
+            {active && (
+              <motion.span
+                layoutId={layoutId}
+                transition={APPLE_SPRING}
+                className="absolute inset-0 -z-10 rounded-[8px] bg-[var(--apple-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+              />
+            )}
+            <span className="truncate">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
