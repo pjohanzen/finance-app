@@ -142,16 +142,22 @@ View props are fixed: `DashboardView({ onNavigate, onOpenSettings, onOpenQuickLo
 | Work | Model | Status |
 |---|---|---|
 | Architecture, core logic, payday, assistant, integration, sign-off | Claude Opus 5.6 | in progress |
-| A · Dashboard | Gemini Neon | not started |
-| B · Bills and Planned | Gemini Neon | not started |
-| C · Ledger and CSV | Gemini Neon | not started |
-| D · E2E | Gemini Neon | waits for merge |
+| A · Dashboard | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | in progress |
+| B · Bills and Planned | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | in progress |
+| C · Ledger and CSV | Gemini Neon, then Gemini Helium, now Claude Opus 5.6 | in progress |
+| D · E2E | Claude Opus 5.6 | waits for A to C |
+| Independent cross-review | Gemini, once the quota resets | waiting |
 
 If a model is rate-limited or fails twice: UI and test work goes to Gemini Helium, core logic stays with Opus. Every switch is logged here.
 
 ### Failover log
 
-None so far.
+| When (2026-12-24) | Work | From | To | Reason |
+|---|---|---|---|---|
+| 15:40 | A, B, C | Gemini Neon | Gemini Helium (tried with A) | Antigravity quota used up seconds after the start; no files changed |
+| 15:42 | A, B, C, D | Gemini Helium | Claude Opus 5.6 | Same quota: it covers every Gemini model on the account and resets around 20:15 |
+
+The four worktrees held no changes and were removed. Opus builds A to C one after another on `release/v2`, so there is nothing to merge.
 
 ## 8. Progress
 
