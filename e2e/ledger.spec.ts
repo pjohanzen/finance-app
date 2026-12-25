@@ -227,6 +227,35 @@ test.describe("with entries", () => {
     expect(after.transactions.map((t) => t.id).sort()).toEqual(before.transactions.map((t) => t.id).sort());
   });
 
+  test("warns live before an edit overdraws an account, and saves only through Save Anyway", async ({ page }) => {
+    const groceries = row(page, 'Groceries, "big" run');
+    await groceries.getByRole("button", { expanded: false }).click();
+    await groceries.getByRole("button", { name: "Edit entry of ₱250.00" }).click();
+    const sheet = page.getByRole("dialog", { name: "Edit entry" });
+    await expect(sheet.getByRole("button", { name: "Save Changes" })).toBeVisible();
+
+    // Daily Expenses holds ₱5,650.00, so a ₱6,000.00 expense takes it to -₱100.00.
+    await sheet.getByLabel("Amount (₱)").fill("6,000");
+    await expect(
+      sheet.getByText("This takes UnionBank · Daily Expenses to -₱100.00.")
+    ).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Save Anyway" })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Save Changes" })).toHaveCount(0);
+
+    // Lowering the amount clears the warning before anything is saved.
+    await sheet.getByLabel("Amount (₱)").fill("100");
+    await expect(sheet.getByRole("button", { name: "Save Anyway" })).toHaveCount(0);
+    await expect(sheet.getByRole("button", { name: "Save Changes" })).toBeVisible();
+
+    await sheet.getByLabel("Amount (₱)").fill("6,000");
+    await sheet.getByRole("button", { name: "Save Anyway" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(groceries).toContainText("−₱6,000.00");
+    const after = await savedState(page);
+    expect(accountWith(after, "daily_expense").balanceCents).toBe(-10_000);
+    expect(after.transactions.find((t) => t.category === "Food")?.amountCents).toBe(600_000);
+  });
+
   test("an exported file brings back only what is missing", async ({ page }) => {
     const before = await savedState(page);
     const file = await exportCsv(page, "Export All");

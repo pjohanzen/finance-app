@@ -141,7 +141,7 @@ describe("CSV export", () => {
   });
 
   it("defuses formulas in text cells but leaves negative amounts alone", () => {
-    for (const lead of ["=", "+", "-", "@", "\t", "\r"]) {
+    for (const lead of ["=", "+", "-", "@", "\t", "\r", "\n", "\uFF1D", "\uFF0B", "\uFF0D", "\uFF20"]) {
       const file = exportLedgerCsv(
         [expense({ note: `${lead}SUM(A1)`, category: `${lead}x` })],
         base.accounts
@@ -149,6 +149,20 @@ describe("CSV export", () => {
       expect(column(file, "Note")).toEqual([`'${lead}SUM(A1)`]);
       expect(column(file, "Category")).toEqual([`'${lead}x`]);
       expect(column(file, "Amount")).toEqual(["-123.45"]);
+    }
+  });
+
+  it("defuses values that already start with an apostrophe before a new trigger", () => {
+    for (const text of ["'\nSUM(A1)", "''\nSUM(A1)", "'\uFF1D1+1", "''\uFF0D1"]) {
+      const file = exportLedgerCsv(
+        [expense({ note: text, category: text })],
+        base.accounts
+      );
+      expect(column(file, "Note")).toEqual([`'${text}`]);
+      expect(column(file, "Category")).toEqual([`'${text}`]);
+      expect(roundTrip([expense({ note: text, category: text })])).toEqual([
+        expense({ note: text, category: text }),
+      ]);
     }
   });
 });
@@ -199,6 +213,16 @@ describe("CSV round trip", () => {
     "+63 917 000 0000",
     "-5 discount",
     "@home",
+    "\nstarts with a line feed",
+    "\n",
+    "\uFF1D1+1",
+    "\uFF0B1+1",
+    "\uFF0D1+1",
+    "\uFF20home",
+    "'\nstarts with a quote and line feed",
+    "''\nstarts with two quotes and a line feed",
+    "'\uFF1D1+1",
+    "''\uFF0D1+1",
     "'tis the season",
     "'=1+1",
     "''=1+1",
@@ -234,6 +258,7 @@ describe("CSV round trip", () => {
   it("survives random ledgers", () => {
     const pieces = [
       "a", "ñ", "₱", ",", '"', "'", "=", "+", "-", "@", "\t", "\r", "\n", " ", "7",
+      "\uFF1D", "\uFF0B", "\uFF0D", "\uFF20",
     ];
     const types: TransactionType[] = [
       "expense", "income", "transfer", "bill_paid", "adjustment",

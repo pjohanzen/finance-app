@@ -199,7 +199,7 @@ function QuickLogForm({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <AccountField
           label={
             mode === "transfer" ? "From" : mode === "income" ? "Into" : "Account"
@@ -224,7 +224,7 @@ function QuickLogForm({
         )}
         {mode === "transfer" && accountId === EXTERNAL_ACCOUNT_ID && (
           <TextField
-            className="col-span-2"
+            className="sm:col-span-2"
             label="Where the money comes from"
             value={externalLabel}
             onChange={(e) => setExternalLabel(e.target.value)}

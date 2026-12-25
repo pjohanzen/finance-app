@@ -63,17 +63,22 @@ export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 // --------------------------------------------------------------------- export
 
+const FORMULA_PREFIX = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
+const DEFUSED_FORMULA_PREFIX = /^'+[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
+
 /**
  * Excel and Sheets run a cell that starts with one of these as a formula. An
  * apostrophe in front stops that. Text that already has apostrophes before such a
- * character gets one more, so import can always remove exactly one.
+ * character gets one more, so import can always remove exactly one. Line feeds
+ * and full-width triggers are included because spreadsheets normalize them to a
+ * formula prefix.
  */
 function defuse(text: string): string {
-  return /^'*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return FORMULA_PREFIX.test(text) ? `'${text}` : text;
 }
 
 function undefuse(text: string): string {
-  return /^'+[=+\-@\t\r]/.test(text) ? text.slice(1) : text;
+  return DEFUSED_FORMULA_PREFIX.test(text) ? text.slice(1) : text;
 }
 
 function quote(cell: string): string {

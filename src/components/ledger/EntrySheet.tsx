@@ -1,13 +1,20 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { useFormat } from "@/context/useFormat";
 import { useUndoToast } from "@/context/UndoToastContext";
-import { EXTERNAL_ACCOUNT_ID, getAccountLabel } from "@/lib/accounts";
+import {
+  EXTERNAL_ACCOUNT_ID,
+  getAccountLabel,
+  getFloorStatus,
+} from "@/lib/accounts";
 import { centsToInputValue, parseAmountToCents } from "@/lib/currency";
 import { isValidISODate } from "@/lib/dates";
-import { TransactionPatch } from "@/lib/stateOps";
+import {
+  TransactionPatch,
+  updateTransaction as updateTransactionInState,
+} from "@/lib/stateOps";
 import { Transaction } from "@/types/finance";
 import { describeOrigin } from "@/components/ledger/entryOrigin";
 import { Button } from "@/components/ui/Button";
@@ -76,6 +83,7 @@ function EntryForm({
   const isCorrection = tx.type === "adjustment";
   const fromOutside = accountId === EXTERNAL_ACCOUNT_ID;
   const origin = describeOrigin(tx, state, formatDate);
+  const cents = parseAmountToCents(amount) ?? 0;
 
   const edit =
     (field: string, set: (value: string) => void) =>
@@ -85,23 +93,8 @@ function EntryForm({
       setFormError(null);
     };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cents = parseAmountToCents(amount) ?? 0;
-    const found = {
-      amount: cents > 0 ? undefined : "Enter an amount greater than 0.",
-      date: isValidISODate(date) ? undefined : "Enter a valid date.",
-      toAccountId:
-        isTransfer && toAccountId === accountId
-          ? "Choose a different account from the first."
-          : undefined,
-      category:
-        category.trim() || !tx.category ? undefined : "Enter a category.",
-    };
-    setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
-
-    const result = updateTransaction(tx.id, {
+  const formPatch = useMemo<TransactionPatch>(
+    () => ({
       // The field shows no sign, so a correction keeps the one it has.
       amountCents: isCorrection && tx.amountCents < 0 ? -cents : cents,
       date,
@@ -117,7 +110,70 @@ function EntryForm({
               : undefined,
           }
         : {}),
-    });
+    }),
+    [
+      cents,
+      date,
+      accountId,
+      category,
+      note,
+      cutoffId,
+      isTransfer,
+      toAccountId,
+      fromOutside,
+      source,
+      isCorrection,
+      tx.amountCents,
+    ]
+  );
+
+  // Preview the edit without touching state, so a floor or overdraft is caught first.
+  const warnings = useMemo(() => {
+    if (cents <= 0 || !isValidISODate(date)) return [];
+    const projected = updateTransactionInState(state, tx.id, formPatch);
+    if (!projected.ok) return [];
+    const messages: Array<{ id: string; text: string }> = [];
+    for (const account of projected.state.accounts) {
+      if (account.archived) continue;
+      const before = state.accounts.find((a) => a.id === account.id);
+      if (!before || account.balanceCents >= before.balanceCents) continue;
+      const label = getAccountLabel(account, state.accounts);
+      if (account.balanceCents < 0) {
+        messages.push({
+          id: account.id,
+          text: `This takes ${label} to ${money(account.balanceCents)}.`,
+        });
+        continue;
+      }
+      const floor = getFloorStatus(account, account.balanceCents);
+      if (floor.state === "breached") {
+        messages.push({
+          id: account.id,
+          text: `This takes ${label} below its protected floor of ${money(
+            floor.floorCents
+          )}.`,
+        });
+      }
+    }
+    return messages;
+  }, [cents, date, state, tx.id, formPatch, money]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const found = {
+      amount: cents > 0 ? undefined : "Enter an amount greater than 0.",
+      date: isValidISODate(date) ? undefined : "Enter a valid date.",
+      toAccountId:
+        isTransfer && toAccountId === accountId
+          ? "Choose a different account from the first."
+          : undefined,
+      category:
+        category.trim() || !tx.category ? undefined : "Enter a category.",
+    };
+    setErrors(found);
+    if (Object.values(found).some(Boolean)) return;
+
+    const result = updateTransaction(tx.id, formPatch);
     if (!result.ok) {
       setFormError(result.error);
       return;
@@ -137,7 +193,7 @@ function EntryForm({
       {origin.length > 0 && (
         <InlineAlert tone="info">{origin.join(" ")}</InlineAlert>
       )}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <MoneyField
           label="Amount"
           hint={
@@ -159,7 +215,7 @@ function EntryForm({
         />
         <EntryAccountField
           label={isTransfer ? "From" : "Account"}
-          className={isTransfer ? undefined : "col-span-2"}
+          className={isTransfer ? undefined : "sm:col-span-2"}
           value={accountId}
           savedId={tx.accountId}
           allowExternal={isTransfer}
@@ -180,7 +236,7 @@ function EntryForm({
         )}
         {isTransfer && fromOutside && (
           <TextField
-            className="col-span-2"
+            className="sm:col-span-2"
             label="Where the money comes from"
             value={source}
             placeholder="Credit card, cash, another bank"
@@ -209,12 +265,18 @@ function EntryForm({
           )}
         </SelectField>
         <TextField
-          className="col-span-2"
+          className="sm:col-span-2"
           label="Note (optional)"
           value={note}
           onChange={edit("note", setNote)}
         />
       </div>
+
+      {warnings.map((warning) => (
+        <InlineAlert key={warning.id} tone="warning">
+          {warning.text}
+        </InlineAlert>
+      ))}
 
       {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
 
@@ -222,7 +284,9 @@ function EntryForm({
         <Button variant="plain" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit">Save Changes</Button>
+        <Button type="submit">
+          {warnings.length > 0 ? "Save Anyway" : "Save Changes"}
+        </Button>
       </div>
     </form>
   );

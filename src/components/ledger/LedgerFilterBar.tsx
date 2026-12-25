@@ -140,11 +140,13 @@ export function LedgerFilterBar({
         </SelectField>
         <DateField
           label="From"
+          className="col-span-2 sm:col-span-1"
           value={filters.from}
           onChange={(e) => onChange({ from: e.target.value })}
         />
         <DateField
           label="To"
+          className="col-span-2 sm:col-span-1"
           value={filters.to}
           error={
             filters.from && filters.to && filters.to < filters.from
