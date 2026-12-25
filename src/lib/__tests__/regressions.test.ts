@@ -26,6 +26,7 @@ import {
   balanceOf,
   errorOf,
   getActiveCash,
+  scriptMailbox,
   seededRandom,
   threeBankState,
   twoAccountState,
@@ -88,32 +89,8 @@ describe("reading a payout from an email", () => {
 });
 
 describe("the generated email script", () => {
-  function mailbox(state: FinanceState, subject: string, body: string) {
-    const sent: Array<{ subject: string; body: string }> = [];
-    let unread = true;
-    const message = {
-      isUnread: () => unread,
-      getPlainBody: () => body,
-      getSubject: () => subject,
-      getDate: () => new Date(2027, 0, 2),
-      markRead: () => {
-        unread = false;
-      },
-    };
-    new Function(
-      "GmailApp",
-      "MailApp",
-      "Session",
-      "Logger",
-      `${generateGoogleAppsScript(state)}; checkPayrollAndNotify();`
-    )(
-      { search: () => [{ getMessages: () => [message] }] },
-      { sendEmail: (m: (typeof sent)[number]) => sent.push(m) },
-      { getActiveUser: () => ({ getEmail: () => "owner@example.com" }) },
-      { log: () => undefined }
-    );
-    return sent;
-  }
+  const mailbox = (state: FinanceState, subject: string, body: string) =>
+    scriptMailbox(generateGoogleAppsScript(state)).run({ subject, body });
 
   it("never answers its own notification", () => {
     const { state } = threeBankState();
@@ -128,6 +105,19 @@ describe("the generated email script", () => {
     const body = "Salary: PHP 25,000.00";
     expect(parsePayoutFromEmail(body, DEFAULT_EMAIL_REGEX).amountCents).toBe(2_500_000);
     expect(mailbox(state, "Payslip", body)[0].subject).toContain("₱25,000.00");
+  });
+
+  it.each([
+    ["Your payout for Dec 24: PHP 21,250.00", 2_125_000],
+    ["Your payout for Dec 24, 2026: PHP 21,250.00", 2_125_000],
+    ["Payout of 21,250.75 PHP. Fee PHP 15.00", 2_125_075],
+    ["You received 21,250.00 on Dec 24. Fee PHP 15.00", 2_125_000],
+    ["Credited: ₱21250", 2_125_000],
+  ])("reads the amount, not the date or the fee: %s", (body, cents) => {
+    const { state } = threeBankState();
+    expect(parsePayoutFromEmail(body, DEFAULT_EMAIL_REGEX).amountCents).toBe(cents);
+    const formatted = (cents / 100).toLocaleString("en", { minimumFractionDigits: 2 });
+    expect(mailbox(state, "Payslip", body)[0].subject).toContain(`₱${formatted} `);
   });
 
   it("does not list a transfer into the account the pay lands in", () => {
@@ -589,4 +579,63 @@ describe("undo puts an item back exactly as it was", () => {
     expect(state.plannedPurchases).toEqual([item.value]);
     expect(state.pendingInflows).toEqual([inflow.value]);
   });
+});
+
+describe("undoing a bill edit", () => {
+  function withBill() {
+    const { state } = threeBankState();
+    const added = unwrap(
+      ops.addBill(state, {
+        name: "Laptop",
+        amountCents: 100_000,
+        cutoffId: state.paySchedule.cutoffs[0].id,
+        isInstallment: true,
+        remainingMonths: 4,
+        active: true,
+      })
+    );
+    return { state: added.state, bill: added.value };
+  }
+
+  it("keeps what happened to the bill since the edit", () => {
+    const { state, bill } = withBill();
+    const edit = unwrap(ops.updateBill(state, bill.id, { notes: "New plan" }));
+    const later = {
+      ...edit.state,
+      bills: [{ ...edit.value, active: false, remainingMonths: 5 }],
+    };
+    const undone = unwrap(ops.undoBillEdit(later, bill, edit.value)).state.bills[0];
+    expect(undone.notes).toBeUndefined();
+    expect(undone).toMatchObject({ active: false, remainingMonths: 5 });
+  });
+
+  it("refuses when the bill is gone", () => {
+    const { state, bill } = withBill();
+    const gone = unwrap(ops.deleteBill(state, bill.id)).state;
+    expect(errorOf(ops.undoBillEdit(gone, bill, bill))).toMatch(/no longer exists/);
+  });
+});
+
+describe("a backup with damaged bill dates", () => {
+  it.each(["0001-01-01", "-271821-04-20T00:00:00.000Z", "9999-12-31"])(
+    "loads and finds due dates quickly with %s",
+    (date) => {
+      const state = validateAndMigrateState(
+        v1({
+          bills: [
+            { id: "x", name: "Rent", amountCents: 100, dueDay: 5, createdAt: date, settledThrough: date },
+          ],
+        })
+      );
+      const started = performance.now();
+      const status = getBillStatus(state.bills[0], {
+        transactions: state.transactions,
+        cutoffs: state.paySchedule.cutoffs,
+        today: new Date(2026, 11, 25),
+      });
+      expect(status).toBeDefined();
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(state.bills[0].settledThrough).toBeUndefined();
+    }
+  );
 });

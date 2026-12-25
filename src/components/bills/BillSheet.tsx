@@ -57,7 +57,8 @@ function BillForm({
   onClose: () => void;
   onProblem: (error: string | null) => void;
 }) {
-  const { state, addBill, updateBill, deleteBill, restoreBill } = useFinance();
+  const { state, addBill, updateBill, deleteBill, restoreBill, undoBillEdit } =
+    useFinance();
   const { showToast } = useUndoToast();
   const { cutoffs } = state.paySchedule;
   const { errors, setErrors, clearError } = useFieldErrors();
@@ -141,7 +142,9 @@ function BillForm({
     showToast({
       message: bill ? `Saved ${savedBill.name}` : `Added ${savedBill.name}`,
       onUndo: () => {
-        const undone = bill ? restoreBill(bill) : deleteBill(savedBill.id);
+        const undone = bill
+          ? undoBillEdit(bill, savedBill)
+          : deleteBill(savedBill.id);
         onProblem(undone.ok ? null : undone.error);
       },
     });

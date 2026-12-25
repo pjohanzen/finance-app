@@ -2,9 +2,11 @@ import { FinanceState } from "@/types/finance";
 import { getUsableAccounts } from "@/lib/accounts";
 import { sortRulesByPriority } from "@/lib/allocationEngine";
 import { isAnnualBill, isBillPayable } from "@/lib/bills";
-import { FALLBACK_CURRENCY_PATTERNS } from "@/lib/emailParser";
+import { getAmountPatterns } from "@/lib/emailParser";
 
 const SCRIPT_SUBJECT_TAG = "[Payday Router]";
+/** Long enough for a trigger that fails for a day, short enough to leave old mail alone. */
+const LOOK_BACK_DAYS = 3;
 
 export interface GasGeneratorOptions {
   emailKeywords: string;
@@ -66,7 +68,7 @@ export function generateGoogleAppsScript(
     }));
 
   // The script's own emails repeat the payout, so they would match again.
-  const gmailQuery = `is:unread (${
+  const gmailQuery = `newer_than:${LOOK_BACK_DAYS}d (${
     keywords || '"You received" OR "Amount received"'
   }) -subject:"${SCRIPT_SUBJECT_TAG}"`;
 
@@ -75,10 +77,8 @@ export function generateGoogleAppsScript(
     recipientEmail: recipient,
     currencySymbol: state.settings.currencySymbol || "₱",
     subjectTag: SCRIPT_SUBJECT_TAG,
-    amountPatterns: [
-      state.settings.emailRegexPattern,
-      ...FALLBACK_CURRENCY_PATTERNS.map((pattern) => pattern.source),
-    ],
+    lookBackDays: LOOK_BACK_DAYS,
+    amountPatterns: getAmountPatterns(state.settings.emailRegexPattern),
     cutoffs,
     accounts,
     bills,
@@ -93,43 +93,62 @@ export function generateGoogleAppsScript(
  * 1. Open https://script.google.com and create a new project.
  * 2. Paste this entire file into Code.gs and save.
  * 3. Add a Time-driven Trigger for checkPayrollAndNotify() (e.g., every 15 or 30 minutes).
+ *
+ * It looks at mail from the last ${LOOK_BACK_DAYS} days, read or unread, and remembers which payouts
+ * it sent a plan for. It never changes your mail.
  */
 
 var FINANCE_CONFIG = ${JSON.stringify(configObj, null, 2)};
 
 function checkPayrollAndNotify() {
-  var threads = GmailApp.search(FINANCE_CONFIG.gmailSearchQuery, 0, 10);
-  if (!threads || threads.length === 0) {
-    Logger.log("No matching unread payroll emails found.");
-    return;
-  }
-
+  var threads = GmailApp.search(FINANCE_CONFIG.gmailSearchQuery, 0, 50);
+  var oldest = Date.now() - FINANCE_CONFIG.lookBackDays * 24 * 60 * 60 * 1000;
   var recipient = FINANCE_CONFIG.recipientEmail || Session.getActiveUser().getEmail();
+  var handled = readHandledIds_();
 
   for (var i = 0; i < threads.length; i++) {
     var messages = threads[i].getMessages();
     for (var j = 0; j < messages.length; j++) {
       var msg = messages[j];
-      if (!msg.isUnread()) continue;
-      if (msg.getSubject().indexOf(FINANCE_CONFIG.subjectTag) !== -1) continue;
+      var subject = msg.getSubject();
+      if (msg.getDate().getTime() < oldest) continue;
+      if (handled.indexOf(msg.getId()) !== -1) continue;
+      // Its own mails and replies repeat an amount that was handled already.
+      if (subject.indexOf(FINANCE_CONFIG.subjectTag) !== -1 || /^\\s*re:/i.test(subject)) continue;
 
       var payoutCents = findPayoutCents_(msg.getPlainBody() || "");
       if (!payoutCents) continue;
+      // Remembered before sending, so a failure afterwards cannot send it twice.
+      handled.push(msg.getId());
+      saveHandledIds_(handled);
 
       var cutoff = detectCutoffWave_(msg.getDate());
       var plan = computeAllocation_(payoutCents, cutoff ? cutoff.id : "all");
-      var summary = buildNotificationBody_(payoutCents, cutoff, plan, msg.getSubject());
-
-      MailApp.sendEmail({
-        to: recipient,
-        subject: FINANCE_CONFIG.subjectTag + " " + formatCurrency_(payoutCents) + " received — Transfer Plan",
-        body: summary
-      });
-
-      msg.markRead();
-      Logger.log("Processed payroll email: " + msg.getSubject());
+      try {
+        MailApp.sendEmail({
+          to: recipient,
+          subject: FINANCE_CONFIG.subjectTag + " " + formatCurrency_(payoutCents) + " received — Transfer Plan",
+          body: buildNotificationBody_(payoutCents, cutoff, plan, msg)
+        });
+      } catch (err) {
+        // Nothing was sent, so the next run tries again.
+        handled.pop();
+        saveHandledIds_(handled);
+        throw err;
+      }
+      Logger.log("Processed payroll email: " + subject);
     }
   }
+}
+
+function readHandledIds_() {
+  var saved = PropertiesService.getScriptProperties().getProperty("handledMessageIds");
+  return saved ? JSON.parse(saved) : [];
+}
+
+// Keeps the newest 300, which stays under the 9 KB limit of one property.
+function saveHandledIds_(ids) {
+  PropertiesService.getScriptProperties().setProperty("handledMessageIds", JSON.stringify(ids.slice(-300)));
 }
 
 // The first pattern that finds an amount wins. Returns 0 when none does.
@@ -224,9 +243,10 @@ function computeAllocation_(payoutCents, cutoffId) {
   };
 }
 
-function buildNotificationBody_(payoutCents, cutoff, plan, subject) {
+function buildNotificationBody_(payoutCents, cutoff, plan, msg) {
   var lines = [];
-  lines.push("Payroll detected from email: " + subject);
+  lines.push("Payroll detected from email: " + msg.getSubject());
+  lines.push("Received: " + msg.getDate().toDateString());
   lines.push("Net Payout: " + formatCurrency_(payoutCents));
   lines.push("Cutoff Wave: " + (cutoff ? cutoff.label + " (Day " + cutoff.dayOfMonth + ")" : "Default"));
   lines.push("");

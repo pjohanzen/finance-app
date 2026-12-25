@@ -115,7 +115,9 @@ export default function HomePage() {
       const key = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && key === "k") {
         e.preventDefault();
-        setAssistantOpen((open) => !open);
+        // Two dialogs at once would fight over the keyboard.
+        if (!assistantOpen && document.querySelector('[role="dialog"]')) return;
+        setAssistantOpen(!assistantOpen);
         return;
       }
       if (key !== "n" || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
@@ -125,7 +127,7 @@ export default function HomePage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [assistantOpen]);
 
   const sidebarRow =
     "flex min-h-[38px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition active:scale-[0.98]";

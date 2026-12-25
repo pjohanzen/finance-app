@@ -139,4 +139,60 @@ describe("assistant requests", () => {
       error: "RATE_LIMITED",
     });
   });
+
+  it("refuses a very long message instead of cutting it", async () => {
+    const send = (length: number) =>
+      post({ ...valid, messages: [{ role: "user", content: "x".repeat(length) }] });
+    expect(await outcome(await send(20_001))).toEqual({
+      status: 413,
+      error: "MESSAGE_TOO_LONG",
+    });
+    expect(generateContent).not.toHaveBeenCalled();
+    expect((await send(20_000)).status).toBe(200);
+    expect(JSON.stringify(generateContent.mock.calls[0])).toContain("x".repeat(20_000));
+  });
+
+  it("stops reading a body that never ends", async () => {
+    let chunks = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        chunks += 1;
+        controller.enqueue(new TextEncoder().encode("x".repeat(10_000)));
+      },
+    });
+    const init = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      duplex: "half",
+    };
+    const response = await POST(new Request("http://localhost/api/assistant", init));
+    expect(response.status).toBe(413);
+    expect(chunks).toBeLessThan(30);
+  });
+
+  it("starts the shortened history with a question", async () => {
+    const messages = Array.from({ length: 41 }, (_, i) => ({
+      role: i % 2 ? "assistant" : "user",
+      content: `turn ${i}`,
+    }));
+    expect((await post({ ...valid, messages })).status).toBe(200);
+    const { contents } = generateContent.mock.calls[0][0];
+    expect(contents[0].role).toBe("user");
+    expect(JSON.stringify(contents.at(-1))).toContain("turn 40");
+  });
+
+  it("drops an entry for an unknown account and says so", async () => {
+    generateContent.mockResolvedValue({
+      text: JSON.stringify({
+        reply: "Here it is.",
+        proposedActions: [
+          { type: "LOG_EXPENSE", amountCents: 5_000, accountName: "No Such Bank", category: "Food" },
+        ],
+      }),
+    });
+    const result = await (await post(valid)).json();
+    expect(result.proposedActions).toEqual([]);
+    expect(result.reply).toMatch(/^Here it is\.\n\nNot listed below: 1 entry /);
+  });
 });

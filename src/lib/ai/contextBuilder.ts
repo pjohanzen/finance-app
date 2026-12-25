@@ -97,27 +97,37 @@ export function buildFinanceContextSnapshot(
   };
 }
 
+type AccountRef = Pick<Account, "id" | "name" | "role">;
+
+/**
+ * Finds the account the model means: by id, by full name, or by the stash name alone
+ * ("Tuition" for "GoTyme Bank · Tuition"). A name that fits several accounts, or only
+ * part of one, finds nothing: money must not go to a guess.
+ */
 function resolveAccount(
-  accounts: Array<{ id: string; name: string; role: string }>,
-  idOrName: unknown
+  accounts: AccountRef[],
+  ...candidates: unknown[]
 ): { id: string; name: string } | null {
-  if (typeof idOrName !== "string" || !idOrName.trim()) return null;
-  const trimmed = idOrName.trim();
-  const byId = accounts.find((a) => a.id === trimmed);
-  if (byId) return { id: byId.id, name: byId.name };
-
-  const lower = trimmed.toLowerCase();
-  const byExactName = accounts.find((a) => a.name.toLowerCase() === lower);
-  if (byExactName) return { id: byExactName.id, name: byExactName.name };
-
-  const byRole = accounts.find((a) => a.role.toLowerCase() === lower);
-  if (byRole) return { id: byRole.id, name: byRole.name };
-
-  const byPartial = accounts.find((a) => a.name.toLowerCase().includes(lower));
-  if (byPartial) return { id: byPartial.id, name: byPartial.name };
-
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue;
+    const wanted = candidate.trim().toLowerCase();
+    const tests: Array<(a: AccountRef) => boolean> = [
+      (a) => a.id.toLowerCase() === wanted,
+      (a) => a.name.toLowerCase() === wanted,
+      (a) => a.name.toLowerCase().split(" · ").at(-1) === wanted,
+      (a) => a.role === wanted,
+    ];
+    for (const test of tests) {
+      const found = accounts.filter(test);
+      if (found.length === 1) return { id: found[0].id, name: found[0].name };
+      if (found.length > 1) return null;
+    }
+  }
   return null;
 }
+
+const isBlank = (value: unknown) =>
+  typeof value !== "string" || value.trim() === "";
 
 function parsePositiveCents(raw: unknown): number | null {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
@@ -125,9 +135,12 @@ function parsePositiveCents(raw: unknown): number | null {
   return amount > 0 && amount <= MAX_AMOUNT_CENTS ? amount : null;
 }
 
-function parseISODateOrToday(raw: unknown, fallback: string): string {
+/** An entry is about the past or the near future. Any other date is a misreading. */
+function parseEntryDate(raw: unknown, today: string): string {
   const value = typeof raw === "string" ? raw.trim() : raw;
-  return isValidISODate(value) ? value : fallback;
+  if (!isValidISODate(value)) return today;
+  const years = Number(value.slice(0, 4)) - Number(today.slice(0, 4));
+  return years >= -10 && years <= 1 ? value : today;
 }
 
 /**
@@ -136,7 +149,7 @@ function parseISODateOrToday(raw: unknown, fallback: string): string {
  */
 export function validateProposedActions(
   rawActions: unknown,
-  accounts: Array<Pick<Account, "id" | "name" | "role">>,
+  accounts: AccountRef[],
   todayDate: string = todayISODate()
 ): ProposedAction[] {
   if (!Array.isArray(rawActions)) return [];
@@ -152,11 +165,11 @@ export function validateProposedActions(
       const amountCents = parsePositiveCents(obj.amountCents);
       if (!amountCents) continue;
 
+      // Daily money pays when no account is named. A named one must exist.
       const acc =
-        resolveAccount(accounts, obj.accountId) ??
-        resolveAccount(accounts, obj.accountName) ??
-        accounts.find((a) => a.role === "daily_expense") ??
-        null;
+        isBlank(obj.accountId) && isBlank(obj.accountName)
+          ? resolveAccount(accounts, "daily_expense")
+          : resolveAccount(accounts, obj.accountId, obj.accountName);
       if (!acc) continue;
 
       valid.push({
@@ -171,7 +184,7 @@ export function validateProposedActions(
             : "Expense",
         note:
           typeof obj.note === "string" ? obj.note.trim().slice(0, 140) : "",
-        date: parseISODateOrToday(obj.date, todayDate),
+        date: parseEntryDate(obj.date, todayDate),
       });
       continue;
     }
@@ -187,12 +200,8 @@ export function validateProposedActions(
 
       const fromAcc = isExternal
         ? { id: "external", name: "External / Credit" }
-        : resolveAccount(accounts, obj.fromAccountId) ??
-          resolveAccount(accounts, obj.fromAccountName);
-
-      const toAcc =
-        resolveAccount(accounts, obj.toAccountId) ??
-        resolveAccount(accounts, obj.toAccountName);
+        : resolveAccount(accounts, obj.fromAccountId, obj.fromAccountName);
+      const toAcc = resolveAccount(accounts, obj.toAccountId, obj.toAccountName);
 
       if (!fromAcc || !toAcc || fromAcc.id === toAcc.id) continue;
 
@@ -206,7 +215,7 @@ export function validateProposedActions(
         toAccountName: toAcc.name,
         note:
           typeof obj.note === "string" ? obj.note.trim().slice(0, 140) : "",
-        date: parseISODateOrToday(obj.date, todayDate),
+        date: parseEntryDate(obj.date, todayDate),
       });
       continue;
     }

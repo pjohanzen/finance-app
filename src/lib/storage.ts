@@ -275,6 +275,18 @@ function readPaydayRun(raw: Raw, where: string, now: string): PaydayRun {
   };
 }
 
+/** A damaged year would make the search for unpaid due dates run for millennia. */
+function isPlausibleYear(iso: string): boolean {
+  const year = new Date(iso).getFullYear();
+  return year >= 2000 && year <= 2200;
+}
+
+/** Bills are searched for unpaid due dates from this moment on. */
+function billStart(value: unknown): string | undefined {
+  const start = optionalText(value);
+  return start && isPlausibleYear(start) ? start : undefined;
+}
+
 /**
  * Checks a saved or imported state field by field and upgrades it to the current
  * schema. Throws with the exact location of the first problem instead of dropping
@@ -425,10 +437,10 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
         : null,
       active: b.active !== false,
       ...(b.notes ? { notes: String(b.notes) } : {}),
-      ...(isValidISODate(b.settledThrough)
+      ...(isValidISODate(b.settledThrough) && isPlausibleYear(b.settledThrough)
         ? { settledThrough: b.settledThrough }
         : {}),
-      createdAt: optionalText(b.createdAt) ?? now,
+      createdAt: billStart(b.createdAt) ?? now,
     };
   });
   uniqueIds(bills, "bills");

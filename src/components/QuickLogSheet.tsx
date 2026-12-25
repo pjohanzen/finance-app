@@ -90,9 +90,8 @@ function QuickLogForm({
   const defaultId = (daily ?? usableAccounts[0])?.id ?? "";
   const [amount, setAmount] = useState("");
   const [pickedId, setPickedId] = useState(defaultId);
-  const [toAccountId, setToAccountId] = useState(
-    usableAccounts.find((a) => a.id !== defaultId)?.id ?? ""
-  );
+  // Null until picked, so the default is never the account the money comes from.
+  const [pickedToId, setPickedToId] = useState<string | null>(null);
   const [externalLabel, setExternalLabel] = useState("");
   // Null until typed, so the default follows the type.
   const [typedCategory, setTypedCategory] = useState<string | null>(null);
@@ -118,7 +117,12 @@ function QuickLogForm({
     mode !== "transfer" && pickedId === EXTERNAL_ACCOUNT_ID
       ? defaultId
       : pickedId;
-  const category = typedCategory ?? DEFAULT_CATEGORY[mode];
+  const otherIds = usableAccounts.map((a) => a.id).filter((id) => id !== defaultId);
+  const toAccountId =
+    pickedToId ?? [...otherIds, defaultId].find((id) => id !== accountId) ?? "";
+  // A transfer has no category field, so one typed before must not be saved unseen.
+  const category =
+    (mode === "transfer" ? null : typedCategory) ?? DEFAULT_CATEGORY[mode];
   const cents = parseAmountToCents(amount) ?? 0;
   const source = usableAccounts.find((a) => a.id === accountId);
   const risk =
@@ -208,7 +212,7 @@ function QuickLogForm({
           <AccountField
             label="To"
             value={toAccountId}
-            onChange={(e) => setToAccountId(e.target.value)}
+            onChange={(e) => setPickedToId(e.target.value)}
             placeholder="Choose an account"
           />
         ) : (

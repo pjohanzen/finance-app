@@ -96,6 +96,7 @@ function bindOperations(
     updateBill: bind(ops.updateBill),
     deleteBill: bind(ops.deleteBill),
     restoreBill: bind(ops.restoreBill),
+    undoBillEdit: bind(ops.undoBillEdit),
     restorePlannedPurchase: bind(ops.restorePlannedPurchase),
     restorePendingInflow: bind(ops.restorePendingInflow),
     payBill: bind(ops.payBill),

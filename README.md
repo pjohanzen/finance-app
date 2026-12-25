@@ -6,12 +6,14 @@ All data stays in your browser. There is no database, no sign-up, and no bank co
 
 ## Run it
 
-Needs Node 20 or newer.
+Needs Node 22 or newer.
 
 ```bash
 npm install
 npm run dev        # http://localhost:3000
 ```
+
+The development server answers only on this computer. To try it on your phone, set `ASSISTANT_ACCESS_CODE` first, then run `npx next dev`.
 
 The app starts empty. Choose the 3-bank layout, build your own, or restore a backup.
 
@@ -46,9 +48,10 @@ Copy `.env.example` to `.env.local` and set `GEMINI_API_KEY`. The key stays on t
 
 Any host that runs Next.js works. On Vercel:
 
-1. Push this repository to GitHub and import it in Vercel. No build settings are needed.
-2. For the assistant, add `GEMINI_API_KEY` and `ASSISTANT_ACCESS_CODE` under Environment Variables. Create a code with `openssl rand -base64 24`.
-3. Deploy, open the address, and restore your backup file there. The assistant asks for the access code once.
+1. Make sure `main` holds version 2: `git switch main && git merge --ff-only release/v2`. Vercel deploys `main`, and version 1 there does not protect your Gemini key.
+2. Push this repository to GitHub and import it in Vercel. No build settings are needed.
+3. For the assistant, add `GEMINI_API_KEY` and `ASSISTANT_ACCESS_CODE` under Environment Variables. Create a code with `openssl rand -base64 24`.
+4. Deploy, open the address, and restore your backup file there. The assistant asks for the access code once.
 
 On your own machine or server: `npm ci && npm run build && npm start`.
 

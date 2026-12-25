@@ -3,7 +3,7 @@ import { calculateCutoffAllocation } from "@/lib/allocationEngine";
 import { generateGoogleAppsScript } from "@/lib/gasGenerator";
 import { detectCurrentCutoff } from "@/lib/paySchedule";
 import { AllocationRuleMode, FinanceState } from "@/types/finance";
-import { seededRandom, threeBankState } from "./helpers";
+import { scriptMailbox, seededRandom, threeBankState } from "./helpers";
 
 interface ScriptApi {
   computeAllocation_: (
@@ -15,16 +15,13 @@ interface ScriptApi {
     unfundedBillsCents: number;
   };
   detectCutoffWave_: (date: Date) => { id: string } | null;
-  checkPayrollAndNotify: () => void;
 }
 
-function load(state: FinanceState, globals: Record<string, unknown> = {}) {
-  const names = Object.keys(globals);
+function load(state: FinanceState) {
   return new Function(
-    ...names,
     `${generateGoogleAppsScript(state)}
-    return { computeAllocation_, detectCutoffWave_, checkPayrollAndNotify };`
-  )(...names.map((n) => globals[n])) as ScriptApi;
+    return { computeAllocation_, detectCutoffWave_ };`
+  )() as ScriptApi;
 }
 
 describe("generated script matches the app", () => {
@@ -97,31 +94,66 @@ describe("generated script matches the app", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("reads an email, sends one plan, and marks it read", () => {
+  it("reads an email and sends one plan, however often it runs", () => {
     const { state } = threeBankState();
-    const sent: Array<{ to: string; subject: string; body: string }> = [];
-    let unread = true;
-    const message = {
-      isUnread: () => unread,
-      getPlainBody: () => "You received 25,403.86 PHP",
-      getSubject: () => "Payout",
-      getDate: () => new Date(2027, 0, 2),
-      markRead: () => {
-        unread = false;
-      },
+    const { run, sent } = scriptMailbox(generateGoogleAppsScript(state));
+    const email = {
+      body: "You received 25,403.86 PHP",
+      date: new Date(2027, 0, 2),
     };
-    const script = load(state, {
-      GmailApp: { search: () => [{ getMessages: () => [message] }] },
-      MailApp: { sendEmail: (m: (typeof sent)[number]) => sent.push(m) },
-      Session: { getActiveUser: () => ({ getEmail: () => "owner@example.com" }) },
-      Logger: { log: () => undefined },
-    });
-    script.checkPayrollAndNotify();
-    script.checkPayrollAndNotify();
+    run(email);
+    run(email);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe("owner@example.com");
     expect(sent[0].subject).toContain("₱25,403.86");
     expect(sent[0].body).toContain("1st Cutoff");
+    expect(sent[0].body).toContain("Received: Sat Jan 02 2027");
     expect(sent[0].body).toContain("- Emergency Fund: ₱3,000.00");
+  });
+
+  it("finds mail that was already opened, and leaves the mailbox unchanged", () => {
+    const script = generateGoogleAppsScript(threeBankState().state);
+    expect(script).toContain("newer_than:3d");
+    expect(script).not.toMatch(/is:unread|isUnread|markRead/);
+  });
+
+  it("skips old mail and replies", () => {
+    const { run } = scriptMailbox(generateGoogleAppsScript(threeBankState().state));
+    const body = "You received PHP 25,000.00";
+    const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
+    expect(run({ body, date: fourDaysAgo })).toEqual([]);
+    expect(run({ body, subject: "Re: Payslip" })).toEqual([]);
+    expect(run({ body, subject: "RE: Payslip" })).toEqual([]);
+    expect(run({ body, subject: "Payslip re: December" })).toHaveLength(1);
+  });
+
+  it("tries again when sending failed", () => {
+    const { run, failNext, sent } = scriptMailbox(
+      generateGoogleAppsScript(threeBankState().state)
+    );
+    const email = { body: "You received PHP 25,000.00" };
+    failNext();
+    expect(() => run(email)).toThrow(/too many/);
+    expect(sent).toEqual([]);
+    expect(run(email)).toHaveLength(1);
+  });
+
+  it("reaches a payout behind many mails without an amount", () => {
+    const { run } = scriptMailbox(generateGoogleAppsScript(threeBankState().state));
+    const noise = Array.from({ length: 20 }, (_, i) => ({
+      id: `noise-${i}`,
+      body: "You received a new message",
+    }));
+    const payout = { id: "payout", body: "You received PHP 25,000.00" };
+    expect(run(...noise, payout)).toHaveLength(1);
+  });
+
+  it("stays under the property size limit after hundreds of payouts", () => {
+    const { run } = scriptMailbox(generateGoogleAppsScript(threeBankState().state));
+    for (let i = 0; i < 400; i += 1) {
+      run({ id: `18f0c0de${String(i).padStart(8, "0")}`, body: "You received PHP 25,000.00" });
+    }
+    const last = { id: "18f0c0de00000399", body: "You received PHP 25,000.00" };
+    expect(run(last)).toHaveLength(400);
   });
 });

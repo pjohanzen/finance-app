@@ -68,3 +68,64 @@ export function twoAccountState(a = 100_000, b = 50_000) {
 export function getActiveCash(state: FinanceState): number {
   return getCashSummary(state.accounts).activeCents;
 }
+
+export interface TestEmail {
+  id?: string;
+  subject?: string;
+  body: string;
+  date?: Date;
+}
+
+/** Runs the generated script against a pretend Gmail that remembers its properties. */
+export function scriptMailbox(script: string) {
+  const sent: Array<{ to: string; subject: string; body: string }> = [];
+  const properties = new Map<string, string>();
+  let failNextSend = false;
+  const run = (...emails: TestEmail[]) => {
+    const threads = emails.map((email, index) => ({
+      getMessages: () => [
+        {
+          getId: () => email.id ?? `message-${index}`,
+          getSubject: () => email.subject ?? "Payslip",
+          getPlainBody: () => email.body,
+          getDate: () => email.date ?? new Date(),
+        },
+      ],
+    }));
+    new Function(
+      "GmailApp",
+      "MailApp",
+      "Session",
+      "Logger",
+      "PropertiesService",
+      `${script}; checkPayrollAndNotify();`
+    )(
+      {
+        search: (_query: string, start: number, max: number) =>
+          threads.slice(start, start + max),
+      },
+      {
+        sendEmail: (mail: (typeof sent)[number]) => {
+          if (failNextSend) {
+            failNextSend = false;
+            throw new Error("Service invoked too many times");
+          }
+          sent.push(mail);
+        },
+      },
+      { getActiveUser: () => ({ getEmail: () => "owner@example.com" }) },
+      { log: () => undefined },
+      {
+        getScriptProperties: () => ({
+          getProperty: (key: string) => properties.get(key) ?? null,
+          setProperty: (key: string, value: string) => {
+            if (value.length > 9_000) throw new Error("Property too large");
+            properties.set(key, value);
+          },
+        }),
+      }
+    );
+    return sent;
+  };
+  return { sent, run, failNext: () => (failNextSend = true) };
+}

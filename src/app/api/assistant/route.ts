@@ -7,8 +7,9 @@ import {
 import {
   assistantAccess,
   isAccessCodeValid,
-  MAX_REQUEST_CHARS,
+  MAX_MESSAGE_CHARS,
   parseAssistantRequest,
+  readLimitedText,
 } from "@/lib/ai/requestGuard";
 import { MissingApiKeyError } from "@/lib/ai/types";
 
@@ -62,8 +63,8 @@ export async function POST(request: Request) {
 
   let body: unknown;
   try {
-    const text = await request.text();
-    if (text.length > MAX_REQUEST_CHARS) {
+    const text = await readLimitedText(request);
+    if (text === null) {
       return refuse(
         413,
         "REQUEST_TOO_LARGE",
@@ -83,6 +84,13 @@ export async function POST(request: Request) {
   }
 
   const payload = parseAssistantRequest(body);
+  if (payload === "too_long") {
+    return refuse(
+      413,
+      "MESSAGE_TOO_LONG",
+      `That message is longer than ${MAX_MESSAGE_CHARS.toLocaleString("en")} characters. Send it in smaller parts.`
+    );
+  }
   if (!payload) {
     return refuse(
       400,

@@ -769,7 +769,23 @@ function putBack<T extends { id: string; createdAt?: string }>(
   return [...items.slice(0, at), item, ...items.slice(at)];
 }
 
-/** Undoes an edit or a delete of a bill. */
+/** Undoes an edit: puts back the fields it changed and keeps what happened since. */
+export function undoBillEdit(
+  state: FinanceState,
+  before: Bill,
+  after: Bill
+): StateResult<Bill> {
+  const current = state.bills.find((b) => b.id === before.id);
+  if (!current) return refuse("That bill no longer exists.");
+  const fields = Object.keys({ ...before, ...after }) as Array<keyof Bill>;
+  const changed = fields.filter((field) => before[field] !== after[field]);
+  return restoreBill(state, {
+    ...current,
+    ...Object.fromEntries(changed.map((field) => [field, before[field]])),
+  });
+}
+
+/** Undoes a delete of a bill. */
 export function restoreBill(state: FinanceState, bill: Bill): StateResult<Bill> {
   const known = state.paySchedule.cutoffs.some((c) => c.id === bill.cutoffId);
   const restored = known ? bill : { ...bill, cutoffId: "" };

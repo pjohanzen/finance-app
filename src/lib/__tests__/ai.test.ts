@@ -149,6 +149,41 @@ describe("AI Action Proposal Validator", () => {
   });
 });
 
+describe("choosing the account and date of a proposed entry", () => {
+  const accounts = [
+    { id: "a1", name: "Alpha Bank · Daily", role: "daily_expense" as const },
+    { id: "a2", name: "Alpha Bank · Tuition", role: "goal_reserve" as const },
+    { id: "b1", name: "Beta Bank · Savings", role: "emergency_savings" as const },
+    { id: "b2", name: "Gamma Bank · Savings", role: "goal_reserve" as const },
+  ];
+  const propose = (fields: Record<string, unknown>) =>
+    validateProposedActions(
+      [{ type: "LOG_EXPENSE", amountCents: 5_000, ...fields }],
+      accounts,
+      "2026-12-25"
+    )[0] as { accountId: string; date: string } | undefined;
+
+  it.each([
+    ["the id", { accountId: "a2" }, "a2"],
+    ["the full name", { accountName: "beta bank · savings" }, "b1"],
+    ["the stash name", { accountName: "Tuition" }, "a2"],
+    ["no account at all", {}, "a1"],
+    ["a wrong id with a right name", { accountId: "?", accountName: "Tuition" }, "a2"],
+    ["part of a name", { accountName: "ph" }, undefined],
+    ["an unknown name", { accountName: "Delta" }, undefined],
+    ["a stash name two banks share", { accountName: "Savings" }, undefined],
+    ["a role two accounts share", { accountName: "goal_reserve" }, undefined],
+  ])("uses %s", (_name, fields, expected) => {
+    expect(propose(fields)?.accountId).toBe(expected);
+  });
+
+  it("replaces a date that cannot be meant", () => {
+    expect(propose({ date: "9999-01-01" })?.date).toBe("2026-12-25");
+    expect(propose({ date: "0026-12-01" })?.date).toBe("2026-12-25");
+    expect(propose({ date: "2026-12-01" })?.date).toBe("2026-12-01");
+  });
+});
+
 describe("Graceful Missing GEMINI_API_KEY & Hydrogen Config", () => {
   const originalKey = process.env.GEMINI_API_KEY;
   const originalModel = process.env.GEMINI_MODEL;

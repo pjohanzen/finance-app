@@ -80,9 +80,16 @@ test("keyboard: skip link, shortcut, focus trap, and focus return", async ({ pag
   expect(
     await dialog.evaluate((el) => el.contains(document.activeElement))
   ).toBe(true);
+  // The assistant does not open on top of it.
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("sends its security headers", async ({ request }) => {
@@ -121,4 +128,20 @@ test("keyboard: focus stays close when a row disappears, and Tab reaches Undo fr
   await expect(page.locator("[data-toast] button")).toHaveCount(0);
   await expect(sheet).toBeVisible();
   expect(await sheet.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+});
+
+test("keyboard: a mouse passing over the toast does not end the hold", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Needs a mouse and a keyboard");
+  await seed(page, filledState());
+  await openView(page, "bills");
+  await page.getByRole("button", { name: "Edit Internet" }).press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).press("Enter");
+  const undoButton = page.getByRole("button", { name: "Undo" });
+  await undoButton.focus();
+  await undoButton.hover();
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(6_000);
+  await expect(undoButton).toBeFocused();
+  await page.locator("h1").focus();
+  await expect(undoButton).toHaveCount(0);
 });

@@ -49,7 +49,8 @@ STRICT RULES:
 3. NEVER recommend spending from protected reserves (accounts with isProtected: true, such as Emergency Fund / Savings or Goal / Reserve) unless the user explicitly asks to consider them. An account's floorCents is protected too. Judge affordability against unlockedSpendableCents, not activeSpendableCashCents.
 4. All monetary values in the snapshot and in proposedActions are in INTEGER CENTS (e.g., 250.50 = 25050 cents). In your human-readable "reply", format currency clearly using "${snapshot.currencySymbol}".
 5. When the user asks to log expenses, log transfers, add planned/wishlist purchases, or track pending external inflows (including multi-item messages or pasted receipts/emails), propose structured actions in "proposedActions". The user will explicitly confirm each action before any balance changes.
-6. When answering questions or giving affordability advice without a write request, return "proposedActions": [].
+6. If the user names an account that is not in the snapshot, do not pick another one. Say so in "reply" and ask which account to use.
+7. When answering questions or giving affordability advice without a write request, return "proposedActions": [].
 
 LIVE READ-ONLY FINANCE SNAPSHOT:
 ${JSON.stringify(snapshot)}
@@ -177,7 +178,15 @@ export class GeminiAIProvider implements AIProvider {
       payload.snapshot.todayDate
     );
 
-    return { reply, proposedActions };
+    const dropped = Array.isArray(parsed.proposedActions)
+      ? parsed.proposedActions.length - proposedActions.length
+      : 0;
+    const notice =
+      dropped > 0
+        ? `\n\nNot listed below: ${dropped} ${dropped === 1 ? "entry" : "entries"} without a clear amount or without a matching account in this app. Name the account and try again.`
+        : "";
+
+    return { reply: reply + notice, proposedActions };
   }
 }
 

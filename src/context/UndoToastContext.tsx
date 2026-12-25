@@ -4,24 +4,16 @@ import React, {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useRef,
   useState,
 } from "react";
-import { UndoToast } from "@/components/ui/UndoToast";
+import { ToastState, UndoToast } from "@/components/ui/UndoToast";
 
 export interface UndoToastOptions {
   message: string;
   /** When it returns a refused operation, the toast shows why. */
   onUndo?: () => unknown;
   durationMs?: number;
-}
-
-interface ToastState {
-  id: number;
-  message: string;
-  onUndo?: () => unknown;
-  durationMs: number;
 }
 
 function getRefusal(result: unknown): string | null {
@@ -39,44 +31,43 @@ const UndoToastContext = createContext<UndoToastContextValue | null>(null);
 
 export function UndoToastProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [held, setHeld] = useState(false);
-  const counterRef = useRef(0);
-
-  const dismissToast = useCallback(() => {
-    setToast(null);
-    setHeld(false);
-  }, []);
+  const lastId = useRef(0);
+  // The toast that can still act. One that is sliding away no longer can.
+  const activeId = useRef<number | null>(null);
 
   const showToast = useCallback(
     ({ message, onUndo, durationMs = 5000 }: UndoToastOptions) => {
-      setToast({ id: ++counterRef.current, message, onUndo, durationMs });
-      setHeld(false);
+      const id = ++lastId.current;
+      activeId.current = id;
+      setToast({ id, message, onUndo, durationMs });
     },
     []
   );
 
-  // Starts over after a hold, so the user gets the full time again.
-  useEffect(() => {
-    if (!toast || held) return;
-    const timer = setTimeout(dismissToast, toast.durationMs);
-    return () => clearTimeout(timer);
-  }, [toast, held, dismissToast]);
+  const dismissToast = useCallback(() => {
+    activeId.current = null;
+    setToast(null);
+  }, []);
 
-  const handleUndo = useCallback(() => {
-    const refusal = getRefusal(toast?.onUndo?.());
+  const handleDismiss = useCallback(
+    (id: number) => {
+      if (id === activeId.current) dismissToast();
+    },
+    [dismissToast]
+  );
+
+  // A second click must not undo twice: it would report a problem that is not there.
+  const handleUndo = ({ id, onUndo }: ToastState) => {
+    if (id !== activeId.current) return;
     dismissToast();
+    const refusal = getRefusal(onUndo?.());
     if (refusal) showToast({ message: refusal, durationMs: 8000 });
-  }, [toast, dismissToast, showToast]);
+  };
 
   return (
     <UndoToastContext.Provider value={{ showToast, dismissToast }}>
       {children}
-      <UndoToast
-        toast={toast}
-        onUndo={handleUndo}
-        onDismiss={dismissToast}
-        onHold={setHeld}
-      />
+      <UndoToast toast={toast} onUndo={handleUndo} onDismiss={handleDismiss} />
     </UndoToastContext.Provider>
   );
 }

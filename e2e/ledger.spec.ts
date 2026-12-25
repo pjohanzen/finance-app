@@ -112,6 +112,43 @@ test.describe("quick log", () => {
     await expect(sheet.getByLabel("Amount (₱)")).toHaveValue("");
   });
 
+  test("a transfer starts between two accounts and never saves a hidden category", async ({ page }) => {
+    await page.getByRole("button", { name: "Log Expense" }).click();
+    const sheet = page.getByRole("dialog", { name: "Log an entry" });
+    await sheet.getByLabel("Amount (₱)").fill("500");
+    await sheet.getByLabel("Category").fill("Groceries");
+    for (const { id } of (await savedState(page)).accounts.filter((a) => !a.isGroup)) {
+      await sheet.getByRole("button", { name: "Expense", exact: true }).click();
+      await sheet.getByLabel("Account").selectOption(id);
+      await sheet.getByRole("button", { name: "Transfer", exact: true }).click();
+      await expect(sheet.getByLabel("From")).toHaveValue(id);
+      await expect(sheet.getByLabel("To", { exact: true })).not.toHaveValue(id);
+    }
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Log Expense" }).click();
+    await sheet.getByLabel("Amount (₱)").fill("500");
+    await sheet.getByLabel("Category").fill("Groceries");
+    await sheet.getByRole("button", { name: "Transfer", exact: true }).click();
+    await sheet.getByLabel("Amount (₱)").press("Enter");
+    await expect(sheet).toHaveCount(0);
+    const [entry] = (await savedState(page)).transactions;
+    expect(entry).toMatchObject({ type: "transfer", category: "Transfer" });
+  });
+
+  test("clicking Undo twice undoes once and reports nothing", async ({ page }) => {
+    await page.getByRole("button", { name: "Log Expense" }).click();
+    const sheet = page.getByRole("dialog", { name: "Log an entry" });
+    await sheet.getByLabel("Amount (₱)").fill("500");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Undo" }).evaluate((button: HTMLElement) => {
+      button.click();
+      button.click();
+    });
+    await expect(page.locator("[data-toast] button")).toHaveCount(0);
+    expect((await savedState(page)).transactions).toEqual([]);
+  });
+
   test("warns before an expense overdraws an account", async ({ page }) => {
     await page.getByRole("button", { name: "Log Expense" }).click();
     const sheet = page.getByRole("dialog", { name: "Log an entry" });

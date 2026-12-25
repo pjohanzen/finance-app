@@ -153,9 +153,9 @@ View props are fixed: `DashboardView({ onNavigate, onOpenSettings, onOpenQuickLo
 
 ## 7. Model routing
 
-The standing rule from the user (2026-12-24, evening): Claude Opus 5.6 leads. Subagents use
-Gemini Helium only, and Claude Opus 5.5 when Helium is not available. When a model hits a limit,
-the next one takes over without asking.
+The standing rule from the user (2026-12-25): Claude Opus 5.6 at high effort only, for the lead and
+every subagent. The evening before it was Gemini Helium for subagents, and Claude Opus 5.5 when
+Helium was not available.
 
 | Work | Started with | Shipped by |
 |---|---|---|
@@ -166,6 +166,7 @@ the next one takes over without asking.
 | C · Ledger and CSV | Gemini Neon | Claude delegate |
 | Review of the money logic | Claude delegate | Claude delegate; fixes by Claude Opus 5.6 |
 | Review of the merged screens | Gemini Helium | Both Claude Opus 5.5 and Gemini Helium, independently; fixes by Claude Opus 5.6 |
+| Final checks: review of the last fixes, attack on the money logic, security and deployment | Claude Opus 5.6 | Three Claude Opus 5.6 delegates; fixes by the lead |
 | D · E2E and final QA | Claude Opus 5.6 | Claude Opus 5.6 |
 
 ### Failover log
@@ -180,6 +181,7 @@ All times are 2026-12-24. The Antigravity quota covers every Gemini model on the
 | 20:19 | Bills hardening | Gemini Neon | Claude Opus 5.6 | Quota used up again after most of the work was done; reviewed, finished and merged |
 | 20:21 | Lead thread | Gemini | Claude Opus 5.6 | Quota; resets around 01:12 |
 | 20:56 | Review of the merged screens | Gemini Helium | Claude Opus 5.5 | Same quota. Helium resumed by itself after the reset and finished its own review on 2026-12-25 |
+| 02:11, 2026-12-25 | All further work | Mixed | Claude Opus 5.6, high effort | The user asked for this model only |
 
 Two Gemini results were not merged because finished work already covered them: a dashboard rebuild
 (`t3/dashboard-v2-rebuild`) and a second ledger CSV attempt (`t3/ledger-rebuild-csv`). Both branches are kept.
