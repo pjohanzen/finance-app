@@ -62,7 +62,8 @@ Types are in `src/types/finance.ts`. Names from the V2 brief map as follows:
 
 Behavior that is easy to miss:
 
-- `Bill.settledThrough` is the last due date that needs no payment. `skipBillPeriod` sets it for a due date settled outside the app.
+- `Bill.settledThrough` is the last due date that needs no payment. `skipBillPeriod` sets it for a due date settled outside the app, and takes one month off an installment.
+- `undoBillEdit(before, after)` puts back only the fields an edit changed. `restoreBill` is for undoing a delete.
 - `Transaction.paidSeparately` marks a bill paid from the Bills page while a payday checklist was open. Discarding the checklist keeps that payment.
 - `reopenPaydayRun` turns the newest finished payday back into the open checklist.
 - Loading never saves. `storage.ts` sets `needsSave` only when a migration or repair changed the data, and saving is held while the browser holds the only copy of data the app could not read.
@@ -182,6 +183,7 @@ All times are 2026-12-24. The Antigravity quota covers every Gemini model on the
 | 20:21 | Lead thread | Gemini | Claude Opus 5.6 | Quota; resets around 01:12 |
 | 20:56 | Review of the merged screens | Gemini Helium | Claude Opus 5.5 | Same quota. Helium resumed by itself after the reset and finished its own review on 2026-12-25 |
 | 02:11, 2026-12-25 | All further work | Mixed | Claude Opus 5.6, high effort | The user asked for this model only |
+| 02:36, 2026-12-25 | Attack on the money logic | Claude Opus 5.6 delegate | Claude Opus 5.6 lead | Claude's 5-hour limit, then no reply from the API after the reset. Its test file was complete; the lead adopted it, extended it, and fixed what it found |
 
 Two Gemini results were not merged because finished work already covered them: a dashboard rebuild
 (`t3/dashboard-v2-rebuild`) and a second ledger CSV attempt (`t3/ledger-rebuild-csv`). Both branches are kept.
@@ -197,6 +199,7 @@ Two Gemini results were not merged because finished work already covered them: a
 - [x] C · Ledger and CSV
 - [x] Independent review of the money logic: 15 findings and 4 extras, all fixed or listed in section 11
 - [x] Two independent reviews of the merged screens: 10 findings from Opus 5.5, 14 from Helium, about half shared. All fixed except the two in section 11
+- [x] Three final reviews on Opus 5.6: security and deployment (10 findings), the last fixes (6), money logic with random sequences (5). All fixed or listed in section 11
 - [ ] E2E at 375×812 and 1280×800
 - [ ] All gates passed
 - [ ] Worktrees pruned
@@ -253,6 +256,27 @@ Found in V2 while building:
 | Several controls were smaller than 44px on phones | Fixed |
 | Quick Log lost its text when the type changed, or kept it when reopened quickly | Fixed, with an E2E check |
 
+Found by the three final reviews:
+
+| Problem | Status |
+|---|---|
+| A bill due on the 29th or 30th, paid from a cutoff one or two days later, was paid a day late from February on | Fixed, with a test |
+| The email script ignored mail that was already opened, and ten mails without an amount could block it | Fixed: it checks the last 3 days, opened or not, and remembers what it handled |
+| "Your payout for Dec 24: PHP 21,250.00" could be read as 24 | Fixed in the app and the script, with tests |
+| The assistant could match an unknown account to a similar name, or fall back to daily money | Fixed: the entry is dropped and the reply says so |
+| Long pasted messages to the assistant were cut without notice | Fixed: refused above 20,000 characters |
+| The assistant route read a whole request before checking its size | Fixed: it stops at the limit |
+| A damaged year in a backup could freeze the app | Fixed, with a test |
+| A huge adjustment in a CSV file could make the saved data unreadable | Fixed: refused, with a test |
+| Undoing a bill edit also reverted what happened to the bill since | Fixed, with a test |
+| Skipping an installment month that was settled elsewhere left the count unchanged | Fixed, with a test |
+| Quick Log saved a hidden category on transfers, and could suggest the same account twice | Fixed, with an E2E check |
+| Clicking Undo twice showed a false error | Fixed, with an E2E check |
+| A toast could stay for good or leave while in use | Fixed, with an E2E check |
+| The assistant could open on top of a sheet and trap the keyboard | Fixed, with an E2E check |
+| Deleting an account did not say that its balance leaves the totals | Fixed |
+| The development server was reachable from the local network | Fixed: it listens on this computer only |
+
 ## 10. Blockers
 
 None for the product. The Gemini quota on Antigravity reset at about 01:12 on 2026-12-25.
@@ -269,3 +293,7 @@ The project folder is inside iCloud Drive (`~/Documents`). iCloud leaves conflic
 - Editing an entry does not warn about floors. The dashboard shows a breached floor afterwards.
 - Date fields share a row on phones in Quick Log, Edit entry, and the ledger filters. A reviewer warned that Safari on iOS might clip them. Tests run in Chromium only, so this is not confirmed on a real iPhone.
 - The three tabs on Bills fit at 375px in the tests. Much larger system text could shorten "Pay Dates & Rules".
+- A payday pays one due date per bill. A bill that is already behind stays one behind, and shows as overdue, until the extra month is paid or skipped on Bills.
+- A paused bill that is switched on again shows the due dates it missed. Skip the ones that need no payment.
+- CSV cells that start with a line feed or a full-width equals sign are not escaped for spreadsheets.
+- The assistant was tested with a stand-in for Gemini, not with long live conversations.

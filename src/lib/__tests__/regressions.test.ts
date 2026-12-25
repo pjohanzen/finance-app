@@ -436,7 +436,7 @@ describe("payday runs and bills", () => {
     const reloaded = validateAndMigrateState(JSON.parse(JSON.stringify(skipped.state)));
     expect(on(2027, 2, 2, reloaded).nextDueDate).toBe("2027-01-16");
     const undone = unwrap(
-      ops.updateBill(skipped.state, bill.id, { settledThrough: skipped.value.previous })
+      ops.undoBillEdit(skipped.state, bill, skipped.value.bill)
     ).state;
     expect(on(2027, 2, 2, undone).nextDueDate).toBe("2026-12-16");
   });

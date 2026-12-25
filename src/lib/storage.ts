@@ -433,7 +433,8 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
       ...(b.category ? { category: String(b.category) } : {}),
       isInstallment,
       remainingMonths: isInstallment
-        ? intInRange(b.remainingMonths, 0, 600)
+        ? // Undoing a payment can take it past the 600 a form accepts.
+          intInRange(b.remainingMonths, 0, 1_200)
         : null,
       active: b.active !== false,
       ...(b.notes ? { notes: String(b.notes) } : {}),

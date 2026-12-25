@@ -62,7 +62,7 @@ function PayBillForm({
     usableAccounts,
     payBill,
     skipBillPeriod,
-    updateBill,
+    undoBillEdit,
     deleteTransactions,
   } = useFinance();
   const { showToast } = useUndoToast();
@@ -133,11 +133,11 @@ function PayBillForm({
       return;
     }
     saved.current = true;
-    const { skipped, previous } = result.value;
+    const { skipped, bill: skippedBill } = result.value;
     showToast({
       message: `Skipped ${bill.name} for ${formatDate(skipped)}`,
       onUndo: () => {
-        const restored = updateBill(bill.id, { settledThrough: previous });
+        const restored = undoBillEdit(bill, skippedBill);
         onProblem(restored.ok ? null : restored.error);
       },
     });

@@ -73,6 +73,11 @@ function checkTransaction(
     if (!Number.isSafeInteger(tx.amountCents) || tx.amountCents === 0) {
       return "An adjustment must change the balance.";
     }
+    // From the lowest balance allowed to the highest. A larger one could make the
+    // balance inexact, and the saved data unreadable.
+    if (Math.abs(tx.amountCents) > 2 * MAX_AMOUNT_CENTS) {
+      return "That adjustment is too large.";
+    }
   } else if (!isAmount(tx.amountCents)) {
     return "Enter an amount greater than 0.";
   }
@@ -572,6 +577,12 @@ function checkRule(
     return "Choose an active destination account.";
   }
   if (
+    rule.cutoffId !== "all" &&
+    !state.paySchedule.cutoffs.some((c) => c.id === rule.cutoffId)
+  ) {
+    return "Choose a cutoff.";
+  }
+  if (
     rule.mode === "fixed" &&
     !(rule.amountCents === 0 || isAmount(rule.amountCents ?? -1))
   ) {
@@ -732,9 +743,7 @@ export function updateBill(
   const existing = state.bills.find((b) => b.id === id);
   if (!existing) return refuse("That bill no longer exists.");
   const updated = tidyBill({ ...existing, ...patch });
-  const skipsCheck = Object.keys(patch).every(
-    (k) => k === "active" || k === "settledThrough"
-  );
+  const skipsCheck = Object.keys(patch).every((k) => k === "active");
   const error = skipsCheck ? null : checkBill(state, updated);
   if (error) return refuse(error);
   return done(
@@ -779,10 +788,13 @@ export function undoBillEdit(
   if (!current) return refuse("That bill no longer exists.");
   const fields = Object.keys({ ...before, ...after }) as Array<keyof Bill>;
   const changed = fields.filter((field) => before[field] !== after[field]);
-  return restoreBill(state, {
-    ...current,
-    ...Object.fromEntries(changed.map((field) => [field, before[field]])),
-  });
+  return restoreBill(
+    state,
+    tidyBill({
+      ...current,
+      ...Object.fromEntries(changed.map((field) => [field, before[field]])),
+    })
+  );
 }
 
 /** Undoes a delete of a bill. */
@@ -792,11 +804,14 @@ export function restoreBill(state: FinanceState, bill: Bill): StateResult<Bill> 
   return done({ ...state, bills: putBack(state.bills, restored) }, restored);
 }
 
-/** Moves past the earliest unpaid due date without a payment, for one settled elsewhere. */
+/**
+ * Moves past the earliest unpaid due date without a payment, for one settled
+ * elsewhere. On an installment that is one month less to pay.
+ */
 export function skipBillPeriod(
   state: FinanceState,
   id: string
-): StateResult<{ skipped: string; previous: string | undefined }> {
+): StateResult<{ skipped: string; bill: Bill }> {
   const bill = state.bills.find((b) => b.id === id);
   if (!bill) return refuse("That bill no longer exists.");
   const { nextDueDate } = getBillStatus(bill, {
@@ -804,14 +819,16 @@ export function skipBillPeriod(
     cutoffs: state.paySchedule.cutoffs,
   });
   if (!nextDueDate) return refuse("This bill has no due date to skip.");
+  const updated: Bill = {
+    ...bill,
+    settledThrough: nextDueDate,
+    ...(bill.isInstallment && bill.remainingMonths
+      ? { remainingMonths: bill.remainingMonths - 1 }
+      : {}),
+  };
   return done(
-    {
-      ...state,
-      bills: state.bills.map((b) =>
-        b.id === id ? { ...b, settledThrough: nextDueDate } : b
-      ),
-    },
-    { skipped: nextDueDate, previous: bill.settledThrough }
+    { ...state, bills: state.bills.map((b) => (b.id === id ? updated : b)) },
+    { skipped: nextDueDate, bill: updated }
   );
 }
 
@@ -950,7 +967,12 @@ export function startPaydayRun(
     });
     // Settled early: the split still refills that money, but nothing is left to pay.
     const settled = lastPaidPeriod ?? bill.settledThrough;
-    if (settled && nextDueDate && nextDueDate >= coveredUntil) continue;
+    // In a short month both can move to its last day. The bill still comes first.
+    const isJustBefore =
+      nextDueDate === coveredUntil && (bill.dueDay ?? 31) < cutoff.dayOfMonth;
+    if (settled && nextDueDate && nextDueDate >= coveredUntil && !isJustBefore) {
+      continue;
+    }
     items.push({
       key: `bill:${bill.id}`,
       kind: "bill",

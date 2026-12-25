@@ -354,6 +354,7 @@ function Removal({
   onClose: () => void;
 }) {
   const { setAccountArchived, deleteAccount } = useFinance();
+  const { money } = useFormat();
   const { showToast } = useUndoToast();
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -389,6 +390,8 @@ function Removal({
         {confirming ? (
           <>
             <p className="mr-auto text-xs text-[var(--apple-text-secondary)]">
+              {account.balanceCents !== 0 &&
+                `Its balance of ${money(account.balanceCents)} leaves your totals. `}
               Rules that send money here are deleted too. This cannot be undone.
             </p>
             <Button size="sm" variant="plain" onClick={() => setConfirming(false)}>
