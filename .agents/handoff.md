@@ -3,9 +3,9 @@
 - standby_lead: Gemini Neon High
 - worker_model: @deepseek-v4.1-flash:opencode (DeepSeek V4.1 Flash 1214, variant high)
 - current_branch: release/v2
-- last_green_commit: 35b10e1 (Cycle 2 QA gate passed: tsc 0, eslint 0, vitest 309/309, next build clean, 0 client secret matches, Playwright 108 passed / 6 skipped / 0 failed, npm audit 0 vulnerabilities)
-- current_cycle: 3
-- status: RUNNING
+- last_green_commit: 486cf15 (Cycle 3 QA gate passed: tsc 0, eslint 0, vitest 309/309, next build clean, 0 client secret matches, Playwright 108 passed / 6 skipped / 0 failed, npm audit 0 vulnerabilities)
+- current_cycle: 3 (complete)
+- status: READY_TO_SHIP
 
 ## locked_decisions
 1. Local-first: all data in browser localStorage, schema v2, money as integer centavos everywhere. No backend database, no sync, no multi-tenant, no microservices or queues.
@@ -27,7 +27,7 @@
 - none open
 
 ## next_exact_action
-Cycle 3 planning by the active lead: P2 performance and dead-code review, then P3 release readiness (README deploy steps, final QA report)
+Owner decisions, no agent action: (1) approve fast-forwarding main to release/v2; (2) set GEMINI_API_KEY and ASSISTANT_ACCESS_CODE on the host; (3) deploy and restore a backup on the new address. Optional engineering: the P2 on-demand loading item in roadmap.md.
 
 ## handoff_log
 | When | From | To | Reason |
