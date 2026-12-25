@@ -66,3 +66,8 @@
   - Bundle measurement: main page loads 233 kB of JavaScript on first visit (Next.js 15 production build); the Gemini SDK is not in any client file.
   - `git diff --stat` / `git status --short`: only the four Cycle 3 files (`.env.example`, `README.md`, `docs/V2_SWARM_STATE.md`, `src/lib/ai/types.ts`); untracked `universal_multi_agent_orchestration_prompt.md` left untouched and unstaged.
 - Cycle 3 commit created on `release/v2`.
+
+## Release — main fast-forwarded locally
+
+- 2026-12-25 16:57 +0800: with the owner's approval, `release/v2` recorded the local release and `main` was fast-forwarded locally (main moves from a9fdece to this commit), not pushed. Lazy-loading optimization skipped by owner decision; V2 ships as-is.
+

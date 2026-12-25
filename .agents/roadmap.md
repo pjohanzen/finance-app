@@ -18,7 +18,7 @@ Grounded in the Cycle 0 audit on branch `release/v2` (commit `e52da0d`).
 
 - [x] **[Cycle 1 · Worker B]** Stack date fields cleanly on `< sm` mobile viewports (`375px` iOS Safari) in `QuickLogSheet.tsx`, `EntrySheet.tsx`, and `LedgerFilterBar.tsx` so native date pickers never clip.
 - [x] **[Cycle 2]** Verify and harden 3-tab Bills `SegmentedControl` wrapping / large-text resilience at `375px`.
-- [ ] Optional: load the assistant drawer and rarely used sheets on demand to cut the 233 kB first load.
+- [x] Optional: load the assistant drawer and rarely used sheets on demand to cut the 233 kB first load. Skipped (owner decision 2026-12-25: ship V2 as-is)
 
 ## P3 — Performance, Tests & Hardening
 

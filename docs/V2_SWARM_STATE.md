@@ -317,7 +317,7 @@ Last green commit: the commit that adds this section (see `.agents/handoff.md` f
 
 Still needs the owner:
 
-- Fast-forward `main` to `release/v2`.
+- push main (fast-forwarded locally on 2026-12-25)
 - Set `ASSISTANT_ACCESS_CODE` and `GEMINI_API_KEY` on the host.
 - Move the project out of iCloud Drive (`~/Documents`), because iCloud offloads git and `node_modules` files.
 - Run a first live test of the assistant against Gemini.

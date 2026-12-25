@@ -6,6 +6,7 @@
 - last_green_commit: 486cf15 (Cycle 3 QA gate passed: tsc 0, eslint 0, vitest 309/309, next build clean, 0 client secret matches, Playwright 108 passed / 6 skipped / 0 failed, npm audit 0 vulnerabilities)
 - current_cycle: 3 (complete)
 - status: READY_TO_SHIP
+- main: fast-forwarded to release/v2 locally on 2026-12-25 16:57 +0800, not pushed
 
 ## locked_decisions
 1. Local-first: all data in browser localStorage, schema v2, money as integer centavos everywhere. No backend database, no sync, no multi-tenant, no microservices or queues.
@@ -17,7 +18,7 @@
 7. Visual direction: Apple HIG as in docs/V2_SWARM_STATE.md section 4. No rainbow cards, neon gradients, heavy shadows, nested cards, font-bold hero numbers, or decorative colored icon squares. Short plain copy, sentence case, Title Case buttons, no exclamation marks.
 8. Every state change goes through pure functions in src/lib/stateOps.ts returning { ok, value } or { ok: false, error }; they never throw. For each account, balanceCents === openingBalanceCents + its ledger effects.
 9. E2E runs on port 3417 (E2E_PORT overrides). Port 3107 belongs to another project on this Mac.
-10. Branch main is still V1 (tag v1-baseline). Do not deploy or push main. Fast-forwarding main to release/v2 needs the user's explicit approval.
+10. Branch main is still V1 (tag v1-baseline). Do not deploy or push main. Fast-forwarding main to release/v2 needs the user's explicit approval. Fast-forwarded locally with the owner's approval on 2026-12-25; pushing is the owner's decision.
 11. Kept on purpose, do not delete: branches t3/dashboard-v2-rebuild and t3/ledger-rebuild-csv; the broken ref "refs/heads/release/v2 2" (iCloud conflict copy); universal_multi_agent_orchestration_prompt.md.
 12. The project lives in iCloud Drive (~/Documents). Before heavy checks, run: find .git src e2e docs -type f -flags +dataless -print0 | xargs -0 -n 40 brctl download, and retry a build once if it fails with a missing-module or "is not a function" error while files download.
 13. This is a shared 8 GB Mac. Only one heavy job (next build, Playwright, long test runs) at a time; use nice -n 5.
@@ -27,9 +28,10 @@
 - none open
 
 ## next_exact_action
-Owner decisions, no agent action: (1) approve fast-forwarding main to release/v2; (2) set GEMINI_API_KEY and ASSISTANT_ACCESS_CODE on the host; (3) deploy and restore a backup on the new address. Optional engineering: the P2 on-demand loading item in roadmap.md.
+Owner actions, no agent action: (1) push main when ready to deploy; (2) set GEMINI_API_KEY and ASSISTANT_ACCESS_CODE on the host; (3) deploy and restore a backup on the new address; (4) first live test of the assistant against Gemini. Lazy-loading optimization skipped by owner decision; V2 ships as-is.
 
 ## handoff_log
 | When | From | To | Reason |
 |---|---|---|---|
 | 2026-12-25 15:52 +0800 | Gemini Neon High | Opus 5.5 High | User restarted the loop on Opus 5.5 High with the bidirectional failover prompt; took over mid-Cycle 2 with workers A and B still running |
+| 2026-12-25 16:57 +0800 | Opus 5.5 High | Opus 5.5 High | Owner approved local fast-forward of main; lazy loading skipped |

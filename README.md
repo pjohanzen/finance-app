@@ -48,7 +48,7 @@ Copy `.env.example` to `.env.local` and set `GEMINI_API_KEY`. The key stays on t
 
 Any host that runs Next.js 15 on Node 22 works.
 
-1. `main` still holds version 1, which does not protect your Gemini key. Only the owner decides when to replace it. When ready: `git switch main && git merge --ff-only release/v2`, then push.
+1. `main` holds version 2 locally since 2026-12-25 and has not been pushed. Push it when you are ready to deploy.
 2. On the host, set `GEMINI_API_KEY` (server-only) and `ASSISTANT_ACCESS_CODE` as environment variables. Create a code with `openssl rand -base64 24`. Without both, the assistant stays off in production. On Vercel, import the repository and add them under Environment Variables; no build settings are needed.
 3. Elsewhere, run `npm ci`, `npm run build`, then `npm start`.
 4. Data lives in each browser and does not move to a new address by itself. Make a backup in Settings on the old address and restore it on the new one. Safari may clear site data after 7 days without a visit unless the app is added to the Home Screen.
