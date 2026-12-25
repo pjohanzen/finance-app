@@ -1,11 +1,5 @@
 import { AccountRole } from "@/types/finance";
 
-export type ProposedActionType =
-  | "LOG_EXPENSE"
-  | "LOG_TRANSFER"
-  | "ADD_PLANNED_PURCHASE"
-  | "ADD_PENDING_INFLOW";
-
 export interface LogExpenseProposal {
   id: string;
   type: "LOG_EXPENSE";

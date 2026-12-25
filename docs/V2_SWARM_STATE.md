@@ -154,8 +154,9 @@ View props are fixed: `DashboardView({ onNavigate, onOpenSettings, onOpenQuickLo
 
 ## 7. Model routing
 
-The standing rule from the user (2026-12-25): Claude Opus 5.6 at high effort only, for the lead and
-every subagent. The evening before it was Gemini Helium for subagents, and Claude Opus 5.5 when
+The standing rule from the user (since 2026-12-25 afternoon): leads (Gemini Neon High or
+Opus 5.5 High) plan and review only; DeepSeek V4.1 Flash 1214 (high) does all edits, commands
+and QA. The evening before it was Gemini Helium for subagents, and Claude Opus 5.5 when
 Helium was not available.
 
 | Work | Started with | Shipped by |
@@ -184,6 +185,7 @@ All times are 2026-12-24. The Antigravity quota covers every Gemini model on the
 | 20:56 | Review of the merged screens | Gemini Helium | Claude Opus 5.5 | Same quota. Helium resumed by itself after the reset and finished its own review on 2026-12-25 |
 | 02:11, 2026-12-25 | All further work | Mixed | Claude Opus 5.6, high effort | The user asked for this model only |
 | 02:36, 2026-12-25 | Attack on the money logic | Claude Opus 5.6 delegate | Claude Opus 5.6 lead | Claude's 5-hour limit, then no reply from the API after the reset. Its test file was complete; the lead adopted it, extended it, and fixed what it found |
+| 15:52, 2026-12-25 | Lead | Gemini Neon High | Opus 5.5 High | The user restarted the loop with a bidirectional lead pool; DeepSeek V4.1 Flash does all execution |
 
 Two Gemini results were not merged because finished work already covered them: a dashboard rebuild
 (`t3/dashboard-v2-rebuild`) and a second ledger CSV attempt (`t3/ledger-rebuild-csv`). Both branches are kept.
@@ -200,9 +202,9 @@ Two Gemini results were not merged because finished work already covered them: a
 - [x] Independent review of the money logic: 15 findings and 4 extras, all fixed or listed in section 11
 - [x] Two independent reviews of the merged screens: 10 findings from Opus 5.5, 14 from Helium, about half shared. All fixed except the two in section 11
 - [x] Three final reviews on Opus 5.6: security and deployment (10 findings), the last fixes (6), money logic with random sequences (5). All fixed or listed in section 11
-- [ ] E2E at 375×812 and 1280×800
-- [ ] All gates passed
-- [ ] Worktrees pruned
+- [x] E2E at 375×812 and 1280×800
+- [x] All gates passed
+- [x] Worktrees pruned
 
 ## 9. QA log
 
@@ -299,3 +301,28 @@ The project folder is inside iCloud Drive (`~/Documents`). iCloud leaves conflic
 - A payday pays one due date per bill. A bill that is already behind stays one behind, and shows as overdue, until the extra month is paid or skipped on Bills.
 - A paused bill that is switched on again shows the due dates it missed. Skip the ones that need no payment.
 - The assistant was tested with a stand-in for Gemini, not with long live conversations.
+
+## 12. Release status
+
+Last green commit: the commit that adds this section (see `.agents/handoff.md` for its hash). Cycle 3 gate results:
+
+- Typecheck (`./node_modules/.bin/tsc --noEmit`): **PASS** (exit 0).
+- Linter (`./node_modules/.bin/eslint .`): **PASS** (exit 0).
+- Unit tests (`./node_modules/.bin/vitest run`): **PASS** — 16 test files passed, **309 tests passed** (0 failed).
+- Clean production build (`rm -rf .next && nice -n 5 ./node_modules/.bin/next build`): **PASS** — Next.js 15.5.31 compiled and generated all 5 static pages.
+- Secret-leak check (`grep -rlE "AIza[0-9A-Za-z_-]{20}|NEXT_PUBLIC_GEMINI|GoogleGenAI" .next/static | wc -l`): **PASS** — 0 matches (did not open `.env.local`).
+- Playwright E2E (`nice -n 5 ./node_modules/.bin/playwright test --workers=2`, port 3417, desktop 1280×800 + mobile 375×812): **PASS** — **108 passed, 6 skipped, 0 failed**.
+- Dependency audit (`nice -n 5 npm audit --omit=dev`): **PASS** — `found 0 vulnerabilities`.
+- Main page loads 233 kB of JavaScript on first visit (Next.js 15 production build); the Gemini SDK is not in any client file.
+
+Still needs the owner:
+
+- Fast-forward `main` to `release/v2`.
+- Set `ASSISTANT_ACCESS_CODE` and `GEMINI_API_KEY` on the host.
+- Move the project out of iCloud Drive (`~/Documents`), because iCloud offloads git and `node_modules` files.
+- Run a first live test of the assistant against Gemini.
+
+Kept items:
+
+- Branches `t3/dashboard-v2-rebuild` and `t3/ledger-rebuild-csv`.
+- Broken ref `refs/heads/release/v2 2`.
