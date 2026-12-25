@@ -335,8 +335,12 @@ export function validateAndMigrateState(raw: unknown): FinanceState {
       parentId: optionalText(a.parentId) ?? null,
       role: oneOf(a.role, ROLES, `${where}.role`),
       balanceCents,
-      // Always derived, so an imported balance and its ledger agree by construction.
-      openingBalanceCents: balanceCents - (effects.get(id) ?? 0),
+      // Keep a saved opening balance so any drift stays visible. Derive it only
+      // when absent, such as in schema v1 or a legacy backup.
+      openingBalanceCents:
+        a.openingBalanceCents === undefined || a.openingBalanceCents === null
+          ? balanceCents - (effects.get(id) ?? 0)
+          : cents(a.openingBalanceCents, `${where}.openingBalanceCents`),
       ...(a.isGroup === true ? { isGroup: true } : {}),
       ...(floor > 0 ? { floorCents: floor } : {}),
       ...(a.temporaryHoldNote

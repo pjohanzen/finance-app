@@ -277,6 +277,13 @@ Found by the three final reviews:
 | Deleting an account did not say that its balance leaves the totals | Fixed |
 | The development server was reachable from the local network | Fixed: it listens on this computer only |
 
+Found in the improvement cycles:
+
+| Problem | Status |
+|---|---|
+| A balance that no longer matched its entries was hidden again on the next load | Fixed: kept across reloads, with a warning that offers Use Entries or Keep Balances, both undoable |
+| Bills tabs could clip at 375px with large text | Fixed: tabs wrap instead of clipping |
+
 ## 10. Blockers
 
 None for the product. The Gemini quota on Antigravity reset at about 01:12 on 2026-12-25.
@@ -287,13 +294,8 @@ The project folder is inside iCloud Drive (`~/Documents`). iCloud leaves conflic
 
 - Data lives in one browser. There is no sync. Backups are made by hand in Settings.
 - If the last month of an installment is paid early, the next payday does not refill it.
-- A balance that no longer matches its entries is only noticed within the session in which it happened.
 - Deleting an entry and undoing it can change the order among entries logged in the same instant.
 - Deleting the expense of a bought item leaves the item marked as bought. Undo in "Bought" still works.
-- Editing an entry does not warn about floors. The dashboard shows a breached floor afterwards.
-- Date fields share a row on phones in Quick Log, Edit entry, and the ledger filters. A reviewer warned that Safari on iOS might clip them. Tests run in Chromium only, so this is not confirmed on a real iPhone.
-- The three tabs on Bills fit at 375px in the tests. Much larger system text could shorten "Pay Dates & Rules".
 - A payday pays one due date per bill. A bill that is already behind stays one behind, and shows as overdue, until the extra month is paid or skipped on Bills.
 - A paused bill that is switched on again shows the due dates it missed. Skip the ones that need no payment.
-- CSV cells that start with a line feed or a full-width equals sign are not escaped for spreadsheets.
 - The assistant was tested with a stand-in for Gemini, not with long live conversations.

@@ -32,6 +32,7 @@ import {
 import {
   applyTransactionToAccounts,
   applyTransactionToBills,
+  findBalanceDrift,
 } from "@/lib/ledger";
 import { getNearestDate } from "@/lib/paySchedule";
 
@@ -405,6 +406,107 @@ export function reconcileAccount(
     },
   ]);
   return result.ok ? done(result.state, result.value[0]) : result;
+}
+
+export interface BalanceDriftFix {
+  drift: Array<{ accountId: string; driftCents: number }>;
+  previous: Array<{
+    accountId: string;
+    balanceCents: number;
+    openingBalanceCents: number | undefined;
+  }>;
+}
+
+function driftSnapshot(
+  state: FinanceState,
+  drift: Array<{ accountId: string; driftCents: number }>
+): BalanceDriftFix["previous"] {
+  return drift.map(({ accountId }) => {
+    const account = state.accounts.find((a) => a.id === accountId)!;
+    return {
+      accountId,
+      balanceCents: account.balanceCents,
+      openingBalanceCents: account.openingBalanceCents,
+    };
+  });
+}
+
+/** Makes each drifted balance follow its ledger again. Archived and group accounts stay at zero. */
+export function repairBalanceDrift(state: FinanceState): StateResult<BalanceDriftFix> {
+  const drift = findBalanceDrift(state.accounts, state.transactions);
+  if (drift.length === 0) return done(state, { drift: [], previous: [] });
+  const previous = driftSnapshot(state, drift);
+  const byAccount = new Map(drift.map((d) => [d.accountId, d.driftCents]));
+  const accounts = state.accounts.map((account) => {
+    const driftCents = byAccount.get(account.id);
+    if (driftCents === undefined) return account;
+    return account.archived || account.isGroup
+      ? {
+          ...account,
+          openingBalanceCents: (account.openingBalanceCents ?? 0) + driftCents,
+        }
+      : { ...account, balanceCents: account.balanceCents - driftCents };
+  });
+  return done({ ...state, accounts }, { drift, previous });
+}
+
+/** Keeps every saved balance and moves each opening balance to match it. */
+export function acceptBalanceDrift(
+  state: FinanceState
+): StateResult<BalanceDriftFix> {
+  const drift = findBalanceDrift(state.accounts, state.transactions);
+  if (drift.length === 0) return done(state, { drift: [], previous: [] });
+  const previous = driftSnapshot(state, drift);
+  const byAccount = new Map(drift.map((d) => [d.accountId, d.driftCents]));
+  const accounts = state.accounts.map((account) => {
+    const driftCents = byAccount.get(account.id);
+    return driftCents === undefined
+      ? account
+      : {
+          ...account,
+          openingBalanceCents: (account.openingBalanceCents ?? 0) + driftCents,
+        };
+  });
+  return done({ ...state, accounts }, { drift, previous });
+}
+
+/** Puts back the balances and opening balances from before a drift fix. */
+export function undoBalanceDriftFix(
+  state: FinanceState,
+  previous: BalanceDriftFix["previous"]
+): StateResult<null> {
+  if (previous.length === 0) return done(state, null);
+  const byAccount = new Map(previous.map((entry) => [entry.accountId, entry]));
+  for (const entry of previous) {
+    const account = state.accounts.find((a) => a.id === entry.accountId);
+    if (!account) {
+      return refuse(
+        "An account changed since then. Check its balance on the Dashboard."
+      );
+    }
+    if (
+      (account.archived || account.isGroup) &&
+      entry.balanceCents !== 0
+    ) {
+      return refuse(
+        account.archived
+          ? `${account.name} is archived, and this would move money back into it. Bring the account back first.`
+          : `${account.name} is a bank group, and this would move money into it. Move it to a stash instead.`
+      );
+    }
+  }
+  const accounts = state.accounts.map((account) => {
+    const entry = byAccount.get(account.id);
+    if (!entry) return account;
+    const restored: Account = { ...account, balanceCents: entry.balanceCents };
+    if (entry.openingBalanceCents === undefined) {
+      delete restored.openingBalanceCents;
+    } else {
+      restored.openingBalanceCents = entry.openingBalanceCents;
+    }
+    return restored;
+  });
+  return done({ ...state, accounts }, null);
 }
 
 export function setAccountArchived(

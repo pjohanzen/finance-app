@@ -185,6 +185,177 @@ describe("reconciliation", () => {
   });
 });
 
+describe("repairing balance drift", () => {
+  const driftedState = () => {
+    const { state, alpha, beta } = twoAccountState();
+    const logged = unwrap(
+      ops.addTransactions(state, [
+        {
+          type: "expense",
+          amountCents: 4_321,
+          date: DATE,
+          accountId: alpha,
+          category: "",
+          note: "",
+        },
+      ])
+    ).state;
+    const tampered: FinanceState = {
+      ...logged,
+      accounts: logged.accounts.map((a) =>
+        a.id === alpha ? { ...a, balanceCents: a.balanceCents - 7_000 } : a
+      ),
+    };
+    return { tampered, alpha, beta };
+  };
+
+  it("restores drifted accounts to opening balance plus ledger effects", () => {
+    const { tampered, alpha, beta } = driftedState();
+    expect(findBalanceDrift(tampered.accounts, tampered.transactions)).toEqual([
+      { accountId: alpha, driftCents: -7_000 },
+    ]);
+
+    const repaired = unwrap(ops.repairBalanceDrift(tampered));
+    expect(repaired.value).toEqual({
+      drift: [{ accountId: alpha, driftCents: -7_000 }],
+      previous: [
+        {
+          accountId: alpha,
+          balanceCents: 88_679,
+          openingBalanceCents: 100_000,
+        },
+      ],
+    });
+    expect(findBalanceDrift(repaired.state.accounts, repaired.state.transactions)).toEqual([]);
+    const repairedAlpha = repaired.state.accounts.find((a) => a.id === alpha)!;
+    expect(repairedAlpha.balanceCents).toBe(
+      repairedAlpha.openingBalanceCents! - 4_321
+    );
+    expect(balanceOf(repaired.state, beta)).toBe(50_000);
+    expect(repaired.state.accounts.find((a) => a.id === beta)).toBe(
+      tampered.accounts.find((a) => a.id === beta)
+    );
+  });
+
+  it("returns an empty fix and leaves the state unchanged when there is no drift", () => {
+    const { state } = twoAccountState();
+    const repaired = unwrap(ops.repairBalanceDrift(state));
+    expect(repaired.value).toEqual({ drift: [], previous: [] });
+    expect(repaired.state).toBe(state);
+    const accepted = unwrap(ops.acceptBalanceDrift(state));
+    expect(accepted.value).toEqual({ drift: [], previous: [] });
+    expect(accepted.state).toBe(state);
+    expect(findBalanceDrift(repaired.state.accounts, repaired.state.transactions)).toEqual([]);
+  });
+
+  it("accepting drift keeps the saved balances and clears the drift", () => {
+    const { tampered, alpha, beta } = driftedState();
+    const accepted = unwrap(ops.acceptBalanceDrift(tampered));
+    expect(accepted.value.drift).toEqual([
+      { accountId: alpha, driftCents: -7_000 },
+    ]);
+    const acceptedAlpha = accepted.state.accounts.find((a) => a.id === alpha)!;
+    expect(acceptedAlpha.balanceCents).toBe(88_679);
+    expect(acceptedAlpha.openingBalanceCents).toBe(93_000);
+    expect(balanceOf(accepted.state, beta)).toBe(50_000);
+    expect(accepted.state.accounts.find((a) => a.id === beta)).toBe(
+      tampered.accounts.find((a) => a.id === beta)
+    );
+    expect(findBalanceDrift(accepted.state.accounts, accepted.state.transactions)).toEqual([]);
+  });
+
+  it("repairs a drifted archived account without moving money into it", () => {
+    const { state, alpha, beta } = twoAccountState();
+    const tampered: FinanceState = {
+      ...state,
+      accounts: state.accounts.map((a) =>
+        a.id === beta ? { ...a, archived: true, balanceCents: 0 } : a
+      ),
+    };
+    expect(findBalanceDrift(tampered.accounts, tampered.transactions)).toEqual([
+      { accountId: beta, driftCents: -50_000 },
+    ]);
+    const repaired = unwrap(ops.repairBalanceDrift(tampered));
+    const repairedBeta = repaired.state.accounts.find((a) => a.id === beta)!;
+    expect(repairedBeta.balanceCents).toBe(0);
+    expect(repairedBeta.openingBalanceCents).toBe(0);
+    expect(findBalanceDrift(repaired.state.accounts, repaired.state.transactions)).toEqual([]);
+    expect(balanceOf(repaired.state, alpha)).toBe(100_000);
+    expect(getCashSummary(repaired.state.accounts).activeCents).toBe(100_000);
+  });
+
+  it("undo puts back the drifted state after repair and after accept", () => {
+    const { tampered, alpha, beta } = driftedState();
+    const repaired = unwrap(ops.repairBalanceDrift(tampered));
+    const undoneRepair = unwrap(
+      ops.undoBalanceDriftFix(repaired.state, repaired.value.previous)
+    );
+    expect(undoneRepair.value).toBeNull();
+    expect(undoneRepair.state).toEqual(tampered);
+
+    const accepted = unwrap(ops.acceptBalanceDrift(tampered));
+    const undoneAccept = unwrap(
+      ops.undoBalanceDriftFix(accepted.state, accepted.value.previous)
+    );
+    expect(undoneAccept.state).toEqual(tampered);
+    expect(balanceOf(undoneAccept.state, alpha)).toBe(88_679);
+    expect(balanceOf(undoneAccept.state, beta)).toBe(50_000);
+
+    const empty = unwrap(ops.undoBalanceDriftFix(tampered, []));
+    expect(empty.value).toBeNull();
+    expect(empty.state).toBe(tampered);
+  });
+
+  it("undo refuses after the account was deleted and changes nothing", () => {
+    const { state, alpha } = twoAccountState();
+    const tampered: FinanceState = {
+      ...state,
+      accounts: state.accounts.map((a) =>
+        a.id === alpha ? { ...a, balanceCents: a.balanceCents - 10_000 } : a
+      ),
+    };
+    const repaired = unwrap(ops.repairBalanceDrift(tampered));
+    const deleted = unwrap(ops.deleteAccount(repaired.state, alpha));
+    const before = JSON.parse(JSON.stringify(deleted.state));
+    const result = ops.undoBalanceDriftFix(deleted.state, repaired.value.previous);
+    expect(errorOf(result)).toBe(
+      "An account changed since then. Check its balance on the Dashboard."
+    );
+    expect(deleted.state).toEqual(before);
+  });
+
+  it("undo refuses to put money back into an archived or group account", () => {
+    const { state, beta } = twoAccountState();
+    const archived: FinanceState = {
+      ...state,
+      accounts: state.accounts.map((a) =>
+        a.id === beta ? { ...a, archived: true, balanceCents: 0 } : a
+      ),
+    };
+    expect(
+      errorOf(
+        ops.undoBalanceDriftFix(archived, [
+          { accountId: beta, balanceCents: 50_000, openingBalanceCents: 50_000 },
+        ])
+      )
+    ).toMatch(/Beta is archived, and this would move money back into it/);
+
+    const grouped: FinanceState = {
+      ...state,
+      accounts: state.accounts.map((a) =>
+        a.id === beta ? { ...a, isGroup: true, balanceCents: 0 } : a
+      ),
+    };
+    expect(
+      errorOf(
+        ops.undoBalanceDriftFix(grouped, [
+          { accountId: beta, balanceCents: 50_000, openingBalanceCents: 50_000 },
+        ])
+      )
+    ).toMatch(/Beta is a bank group, and this would move money into it/);
+  });
+});
+
 describe("protected floors", () => {
   it("flags ok, low, and breached, and warns before an outflow crosses the floor", () => {
     const { byName } = threeBankState({

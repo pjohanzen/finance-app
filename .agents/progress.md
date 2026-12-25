@@ -32,3 +32,23 @@
     - Playwright E2E (`./node_modules/.bin/playwright test --workers=1`, `E2E_PORT=3417`, desktop `1280×800` + mobile `375×812`): **PASS** — **102 passed, 6 skipped, 0 failed** (3 mobile-skipped layout tests that set their own viewports, 3 mobile-skipped keyboard-only shell tests).
   - Cycle 1 commit created on `release/v2` (Worker A/B/C changes + updated `.agents/`).
 - **[Cycle 2 · Ready to start]** Persisted balance drift detection (`findBalanceDrift`) on load with reconciliation notice in `DataSafetyBanners` / `FinanceContext`; 3-tab Bills `SegmentedControl` resilience at `375px`; Cycle 2 test coverage; final `docs/V2_SWARM_STATE.md` checkbox/limitation updates owned by Lead.
+
+## Cycle 2 — In progress (lead handoff)
+- Lead changed from Gemini Neon High to Opus 5.5 High at 2026-12-25 15:52 +0800. Workers A and B kept running.
+- Lead review of Worker A's diff: approach accepted (keep saved opening balances so drift stays visible across reloads). Open item C2-R1: give the user a choice between the ledger and the current balances, both undoable.
+
+## Cycle 2 — Complete (QA gate passed)
+
+- **[Worker A]** `src/lib/storage.ts` keeps a saved `openingBalanceCents` on load so drift stays visible after reload; `repairBalanceDrift`, `acceptBalanceDrift`, and `undoBalanceDriftFix` in `src/lib/stateOps.ts` with FinanceContext bindings, unit tests, and random-sequence steps.
+- **[Worker B]** `DataSafetyBanners.tsx` warning with "Use Entries" / "Keep Balances" buttons and Undo toasts; `SegmentedControl.tsx` / `BillsAndAutomationView.tsx` tabs wrap instead of clipping at 375px with large text.
+- **[Worker C · QA / Release]** Added `e2e/drift.spec.ts` (3 tests covering clean workspace, Use Entries + Undo + reload persistence, Keep Balances + opening-balance shift + quiet reload). Focused run `./node_modules/.bin/playwright test e2e/drift.spec.ts --workers=1`: **PASS** — 6 passed (desktop + mobile).
+- Full QA gate results:
+  - Typecheck (`./node_modules/.bin/tsc --noEmit`): **PASS** (exit 0).
+  - Linter (`./node_modules/.bin/eslint .`): **PASS** (exit 0).
+  - Unit tests (`./node_modules/.bin/vitest run`): **PASS** — 16 test files passed, **309 tests passed** (0 failed).
+  - Clean production build (`rm -rf .next && nice -n 5 ./node_modules/.bin/next build`): **PASS** — Next.js 15.5.31 compiled and generated all 5 static pages.
+  - Secret-leak check (`grep -rlE "AIza[0-9A-Za-z_-]{20}|NEXT_PUBLIC_GEMINI" .next/static | wc -l`): **PASS** — 0 matches (did not open `.env.local`).
+  - Playwright E2E (`nice -n 5 ./node_modules/.bin/playwright test --workers=2`, port 3417, desktop 1280×800 + mobile 375×812): **PASS** — **108 passed, 6 skipped, 0 failed**.
+  - Dependency audit (`nice -n 5 npm audit --omit=dev`): **PASS** — `found 0 vulnerabilities`.
+  - `git diff --stat` / `git status --short`: only Cycle 2 files plus Worker C's `e2e/drift.spec.ts`, docs, and `.agents/` updates; untracked `universal_multi_agent_orchestration_prompt.md` left untouched and unstaged.
+- Cycle 2 commit created on `release/v2`.

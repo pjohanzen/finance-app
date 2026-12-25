@@ -93,6 +93,35 @@ describe("backups", () => {
     );
   });
 
+  it("keeps a saved opening balance so persisted drift is reported, not hidden", () => {
+    const { state } = threeBankState({ balances: { emergency: 200_000 } });
+    const emergency = state.accounts.find((a) => a.name === "Emergency Fund")!;
+    const tampered = {
+      ...state,
+      accounts: state.accounts.map((a) =>
+        a.id === emergency.id
+          ? { ...a, balanceCents: a.balanceCents + 12_345 }
+          : a
+      ),
+    };
+    const loaded = validateAndMigrateState(JSON.parse(JSON.stringify(tampered)));
+    const loadedEmergency = loaded.accounts.find((a) => a.id === emergency.id)!;
+    expect(loadedEmergency.openingBalanceCents).toBe(
+      emergency.openingBalanceCents
+    );
+    expect(findBalanceDrift(loaded.accounts, loaded.transactions)).toEqual([
+      { accountId: emergency.id, driftCents: 12_345 },
+    ]);
+  });
+
+  it("rejects a non-numeric opening balance instead of silently rewriting it", () => {
+    const raw = JSON.parse(JSON.stringify(threeBankState().state));
+    raw.accounts[0].openingBalanceCents = "100";
+    expect(() => validateAndMigrateState(raw)).toThrow(
+      /accounts\[0\]\.openingBalanceCents/
+    );
+  });
+
   it.each([
     [{}, /schemaVersion/],
     [{ schemaVersion: 99 }, /newer version/],

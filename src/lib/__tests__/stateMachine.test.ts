@@ -292,6 +292,9 @@ const WEIGHTS: Record<string, number> = {
   deleteAllocationRule: 1,
   deletePlannedPurchase: 1,
   deletePendingInflow: 1,
+  repairBalanceDrift: 1,
+  acceptBalanceDrift: 1,
+  undoBalanceDriftFix: 1,
 };
 
 /** Things removed earlier, put back at any later point. */
@@ -388,6 +391,28 @@ function createDriver(random: () => number) {
         ? pick([33.33, 50, 12.5, 100, 0.01, 0, 101])
         : undefined,
       enabled: chance(0.9),
+    };
+  };
+  /** A copy of the state with one account's balance out of line with its ledger. */
+  const driftedCopy = (state: FinanceState): FinanceState => {
+    const accounts = state.accounts.filter(
+      (a) => a.openingBalanceCents !== undefined
+    );
+    if (accounts.length === 0) return state;
+    const target = pick(accounts);
+    const delta = (chance(0.5) ? 1 : -1) * (1 + int(1_000_000));
+    return {
+      ...state,
+      accounts: state.accounts.map((a) =>
+        a.id !== target.id
+          ? a
+          : target.archived || target.isGroup
+            ? {
+                ...a,
+                openingBalanceCents: (a.openingBalanceCents ?? 0) + delta,
+              }
+            : { ...a, balanceCents: a.balanceCents + delta }
+      ),
     };
   };
   /** Entries removed earlier that still have a place to go back to. */
@@ -552,6 +577,46 @@ function createDriver(random: () => number) {
             result.ok && result.value ? [result.value.id] : []
           ),
       };
+    },
+    repairBalanceDrift: (state) => {
+      const drifted = driftedCopy(state);
+      const result = ops.repairBalanceDrift(freeze(drifted));
+      if (result.ok) {
+        const undone = ops.undoBalanceDriftFix(result.state, result.value.previous);
+        if (!undone.ok || printState(undone.state) !== printState(drifted)) {
+          throw new Error("undo after repair does not give back the drifted state");
+        }
+      }
+      return { result };
+    },
+    acceptBalanceDrift: (state) => {
+      const drifted = driftedCopy(state);
+      const result = ops.acceptBalanceDrift(freeze(drifted));
+      if (result.ok) {
+        const undone = ops.undoBalanceDriftFix(result.state, result.value.previous);
+        if (!undone.ok || printState(undone.state) !== printState(drifted)) {
+          throw new Error("undo after accept does not give back the drifted state");
+        }
+      }
+      return { result };
+    },
+    undoBalanceDriftFix: (state) => {
+      const account =
+        state.accounts.length > 0 && chance(0.5) ? pick(state.accounts) : null;
+      const previous = account
+        ? [
+            {
+              accountId: account.id,
+              balanceCents: account.balanceCents,
+              openingBalanceCents: account.openingBalanceCents,
+            },
+          ]
+        : [];
+      const result = ops.undoBalanceDriftFix(state, freeze(previous));
+      if (result.ok && printState(result.state) !== printState(state)) {
+        throw new Error("a no-op drift restore changes the state");
+      }
+      return { result };
     },
     setAccountArchived: (state) => {
       const used = new Set(state.transactions.flatMap((t) => [t.accountId, t.toAccountId]));

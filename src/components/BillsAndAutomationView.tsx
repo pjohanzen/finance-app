@@ -30,6 +30,7 @@ export function BillsAndAutomationView() {
           { value: "plan", label: "Pay Dates & Rules" },
           { value: "script", label: "Email Script" },
         ]}
+        className="max-w-full"
       />
       {problem && (
         <InlineAlert

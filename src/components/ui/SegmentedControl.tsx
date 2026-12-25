@@ -35,7 +35,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className={`relative inline-flex items-center rounded-[10px] bg-[var(--apple-fill-subtle)] p-[3px] ${
+      className={`relative inline-flex max-w-full flex-wrap items-center rounded-[10px] bg-[var(--apple-fill-subtle)] p-[3px] ${
         fullWidth ? "w-full" : ""
       } ${className}`}
     >
@@ -48,12 +48,12 @@ export function SegmentedControl<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 flex items-center justify-center rounded-[8px] before:absolute before:inset-x-0 before:-inset-y-[3px] sm:before:hidden font-medium transition-colors active:scale-[0.98] ${
+            className={`relative z-10 flex max-w-full items-center justify-center rounded-[8px] before:absolute before:inset-x-0 before:-inset-y-[3px] sm:before:hidden font-medium transition-colors active:scale-[0.98] ${
               fullWidth ? "flex-1" : ""
             } ${
               size === "sm"
                 ? "min-h-[38px] px-2.5 text-xs sm:min-h-[30px]"
-                : "min-h-[38px] px-3.5 text-xs sm:min-h-[34px] sm:text-[13px]"
+                : "min-h-[38px] px-2.5 text-xs sm:min-h-[34px] sm:px-3.5 sm:text-[13px]"
             } ${
               active
                 ? "text-[var(--apple-text)]"
@@ -67,7 +67,7 @@ export function SegmentedControl<T extends string>({
                 className="absolute inset-0 -z-10 rounded-[8px] bg-[var(--apple-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
               />
             )}
-            <span className="truncate">{opt.label}</span>
+            <span className="text-center leading-tight">{opt.label}</span>
           </button>
         );
       })}

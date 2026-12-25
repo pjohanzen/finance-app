@@ -40,6 +40,7 @@ import {
   DailyPaceResult,
 } from "@/lib/paySchedule";
 import { parseISODate, toISODate } from "@/lib/dates";
+import { findBalanceDrift } from "@/lib/ledger";
 
 /**
  * Each operation from lib/stateOps with the state argument already supplied.
@@ -80,6 +81,9 @@ function bindOperations(
       }),
     updateAccount: bind(ops.updateAccount),
     reconcileAccount: bind(ops.reconcileAccount),
+    repairBalanceDrift: bind(ops.repairBalanceDrift),
+    acceptBalanceDrift: bind(ops.acceptBalanceDrift),
+    undoBalanceDriftFix: bind(ops.undoBalanceDriftFix),
     setAccountArchived: bind(ops.setAccountArchived),
     deleteAccount: bind(ops.deleteAccount),
     applyStarterTemplate: (input: StarterInput) =>
@@ -141,6 +145,8 @@ interface FinanceContextValue extends FinanceOperations {
   burnRate: BurnRate | null;
   /** Planned and waiting inflows. Never part of `cash`. */
   pendingInflowsTotalCents: number;
+  /** Accounts whose balance does not match opening balance plus ledger effects. */
+  balanceDrift: Array<{ accountId: string; driftCents: number }>;
 
   deleteAllocationRule: (id: string) => void;
   deletePlannedPurchase: (id: string) => void;
@@ -329,6 +335,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       pendingInflowsTotalCents: state.pendingInflows
         .filter((i) => i.status !== "COMPLETED")
         .reduce((sum, i) => sum + i.amountCents, 0),
+      balanceDrift: findBalanceDrift(state.accounts, state.transactions),
     };
   }, [
     state.accounts,
