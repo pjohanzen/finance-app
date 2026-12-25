@@ -3,8 +3,8 @@
 - standby_lead: Gemini Neon High
 - worker_model: @deepseek-v4.1-flash:opencode (DeepSeek V4.1 Flash 1214, variant high)
 - current_branch: release/v2
-- last_green_commit: 645db97 (Cycle 1 QA gate passed: tsc 0, eslint 0, vitest 300/300, next build clean, Playwright 102 passed / 6 skipped / 0 failed, 0 client secret matches)
-- current_cycle: 2
+- last_green_commit: 35b10e1 (Cycle 2 QA gate passed: tsc 0, eslint 0, vitest 309/309, next build clean, 0 client secret matches, Playwright 108 passed / 6 skipped / 0 failed, npm audit 0 vulnerabilities)
+- current_cycle: 3
 - status: RUNNING
 
 ## locked_decisions
@@ -24,12 +24,10 @@
 14. Commit messages end with: Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 ## in_flight_or_open_defects
-- C2-A (Cycle 2 Worker A, running): persist openingBalanceCents on load (src/lib/storage.ts), repairBalanceDrift (src/lib/stateOps.ts), balanceDrift + repairBalanceDrift in src/context/FinanceContext.tsx, tests in src/lib/__tests__/stateOps.test.ts and storage.test.ts.
-- C2-B (Cycle 2 Worker B, running): drift banner in src/components/shell/DataSafetyBanners.tsx; SegmentedControl 375px and large-text resilience in src/components/ui/SegmentedControl.tsx and src/components/BillsAndAutomationView.tsx.
-- C2-R1 (lead review, open): the drift fix must let the user choose, and be undoable. Add a second action that keeps the current balances by recomputing openingBalanceCents, and give both actions an Undo. Owner: Worker A (stateOps/FinanceContext) and Worker B (banner), after C2-A and C2-B report.
+- none open
 
 ## next_exact_action
-Wait for C2-A and C2-B to report. Lead reviews both diffs. Then Cycle 2b: Worker A adds acceptBalanceDrift and an undo op in src/lib/stateOps.ts + FinanceContext + unit tests; Worker B wires "Use Ledger" / "Keep Balances" buttons with Undo toasts in DataSafetyBanners.tsx; Worker C adds an E2E check for the drift banner, then runs the full QA gate (tsc, eslint, vitest, next build, client secret scan, Playwright at 375x812 and 1280x800) and commits Cycle 2 if green.
+Cycle 3 planning by the active lead: P2 performance and dead-code review, then P3 release readiness (README deploy steps, final QA report)
 
 ## handoff_log
 | When | From | To | Reason |
