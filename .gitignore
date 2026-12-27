@@ -8,6 +8,17 @@ next-env.d.ts
 .env*.local
 .env
 
+# Secrets / keys
+*.pem
+*.key
+*.p12
+service-account*.json
+
+# Build / tool caches
+.turbo
+dist
+.dart_tool
+
 # Test output
 test-results
 playwright-report
